@@ -1,0 +1,33 @@
+import kotlin.Boolean;
+import kotlin.Int;
+
+CREATE TABLE TimerGroup (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    colorHex TEXT NOT NULL,
+    iconName TEXT,
+    displayOrder INTEGER AS Int NOT NULL DEFAULT 0,
+    isCollapsed INTEGER AS Boolean NOT NULL DEFAULT 0,
+    createdAtEpoch INTEGER NOT NULL
+);
+
+selectAllGroups:
+SELECT * FROM TimerGroup
+ORDER BY displayOrder ASC, createdAtEpoch ASC;
+
+selectGroupById:
+SELECT * FROM TimerGroup
+WHERE id = ?;
+
+insertGroup:
+INSERT INTO TimerGroup(name, colorHex, iconName, displayOrder, isCollapsed, createdAtEpoch)
+VALUES (?, ?, ?, ?, ?, ?);
+
+updateGroup:
+UPDATE TimerGroup
+SET name = ?, colorHex = ?, iconName = ?, displayOrder = ?, isCollapsed = ?
+WHERE id = ?;
+
+deleteGroupById:
+DELETE FROM TimerGroup
+WHERE id = ?;

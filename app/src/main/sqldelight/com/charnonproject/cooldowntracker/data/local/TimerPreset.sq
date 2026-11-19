@@ -1,0 +1,33 @@
+import com.charnonproject.cooldowntracker.domain.model.AlertStyle;
+import com.charnonproject.cooldowntracker.domain.model.TimerType;
+import kotlin.Boolean;
+import kotlin.Int;
+
+CREATE TABLE TimerPreset (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    groupId INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    timerType TEXT AS TimerType NOT NULL,
+    defaultDurationMillis INTEGER NOT NULL,
+    isAutoRepeat INTEGER AS Boolean NOT NULL DEFAULT 0,
+    alertStyle TEXT AS AlertStyle NOT NULL DEFAULT 'NOTIFICATION_AND_SOUND',
+    displayOrder INTEGER AS Int NOT NULL DEFAULT 0,
+    FOREIGN KEY (groupId) REFERENCES TimerGroup(id) ON DELETE CASCADE
+);
+
+selectPresetsByGroupId:
+SELECT * FROM TimerPreset
+WHERE groupId = ?
+ORDER BY displayOrder ASC, id ASC;
+
+selectPresetById:
+SELECT * FROM TimerPreset
+WHERE id = ?;
+
+insertPreset:
+INSERT INTO TimerPreset(groupId, title, timerType, defaultDurationMillis, isAutoRepeat, alertStyle, displayOrder)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deletePresetById:
+DELETE FROM TimerPreset
+WHERE id = ?;

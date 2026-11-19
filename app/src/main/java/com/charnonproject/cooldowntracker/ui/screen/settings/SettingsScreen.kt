@@ -1,0 +1,363 @@
+package com.charnonproject.cooldowntracker.ui.screen.settings
+
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
+import com.charnonproject.cooldowntracker.domain.model.AppThemeMode
+import com.charnonproject.cooldowntracker.domain.model.SidebarSide
+import kotlinx.coroutines.flow.collectLatest
+import org.koin.androidx.compose.koinViewModel
+import kotlin.math.roundToInt
+/**
+ * Project: CooldownTracker
+ * File: SettingsScreen
+ * * Description: [...]
+ * * Created by lakec on 11/19/2026 at 7:38 PM
+ * * Update Logs:
+ */
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onBack: () -> Unit,
+    viewModel: SettingsViewModel = koinViewModel()
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    // เช็กสิทธิ์ระบบใหม่ทุกครั้งที่กลับเข้ามาหน้านี้ (ON_RESUME)
+    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var hasExactAlarmPermission by remember { mutableStateOf(checkExactAlarmPermission(context)) }
+    var isIgnoringBattery by remember { mutableStateOf(checkBatteryOptimization(context)) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasOverlayPermission = Settings.canDrawOverlays(context)
+        hasExactAlarmPermission = checkExactAlarmPermission(context)
+        isIgnoringBattery = checkBatteryOptimization(context)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.effect.collectLatest { effect ->
+            when (effect) {
+                SettingsContract.Effect.StartSidebar -> {
+                    if (Settings.canDrawOverlays(context)) {
+                        OverlaySidebarService.start(context)
+                    } else {
+                        openOverlaySettings(context)
+                    }
+                }
+                SettingsContract.Effect.StopSidebar -> {
+                    OverlaySidebarService.stop(context)
+                }
+                is SettingsContract.Effect.ShowToast -> {
+                    Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("ตั้งค่า", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // หมวด 0: รูปแบบสีและธีม (Appearance)
+            SettingsSectionTitle("รูปแบบการแสดงผล (Theme)")
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("โหมดสีของแอป", style = MaterialTheme.typography.titleSmall)
+                    val themeOptions = listOf(
+                        AppThemeMode.SYSTEM to "ตามระบบ",
+                        AppThemeMode.LIGHT to "สว่าง",
+                        AppThemeMode.DARK to "มืด"
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        themeOptions.forEach { (mode, label) ->
+                            FilterChip(
+                                selected = state.settings.themeMode == mode,
+                                onClick = {
+                                    viewModel.onIntent(SettingsContract.Intent.ChangeThemeMode(mode))
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+            // หมวด 1: การแจ้งเตือนและเสียง
+            SettingsSectionTitle("1. การแจ้งเตือนเมื่อหมดคูลดาวน์")
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("ระยะเวลาแสดงป๊อปอัปทับหน้าจอ", style = MaterialTheme.typography.titleSmall)
+                    val durationOptions = listOf(3 to "3 วิ", 6 to "6 วิ", 10 to "10 วิ", 0 to "ค้างไว้")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        durationOptions.forEach { (sec, label) ->
+                            FilterChip(
+                                selected = state.settings.popupDurationSeconds == sec,
+                                onClick = {
+                                    viewModel.onIntent(SettingsContract.Intent.ChangePopupDuration(sec))
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    SettingsSwitchRow(
+                        title = "เสียงแจ้งเตือน",
+                        subtitle = "เล่นเสียงแจ้งเตือนของระบบเมื่อหมดเวลา",
+                        checked = state.settings.isSoundEnabled,
+                        onCheckedChange = { viewModel.onIntent(SettingsContract.Intent.ToggleSound(it)) }
+                    )
+
+                    SettingsSwitchRow(
+                        title = "การสั่นเตือน",
+                        subtitle = "สั่นเตือนเมื่อป๊อปอัปเด้งขึ้นหน้าจอ",
+                        checked = state.settings.isVibrationEnabled,
+                        onCheckedChange = { viewModel.onIntent(SettingsContract.Intent.ToggleVibration(it)) }
+                    )
+                }
+            }
+
+            // หมวด 2: แถบลอยข้างจอ (Floating Sidebar)
+            SettingsSectionTitle("2. แถบลอยข้างจอ (Floating Sidebar)")
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsSwitchRow(
+                        title = "เปิดใช้งานแถบข้างจอ",
+                        subtitle = "แสดงแท็บคูลดาวน์ทับแอปอื่นขณะเล่นเกม",
+                        checked = state.settings.isSidebarEnabled,
+                        onCheckedChange = { viewModel.onIntent(SettingsContract.Intent.ToggleSidebar(it)) }
+                    )
+
+                    HorizontalDivider()
+
+                    Text("ตำแหน่งขอบจอ", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.settings.sidebarSide == SidebarSide.LEFT,
+                            onClick = { viewModel.onIntent(SettingsContract.Intent.ChangeSidebarSide(SidebarSide.LEFT)) },
+                            label = { Text("ขอบซ้าย") }
+                        )
+                        FilterChip(
+                            selected = state.settings.sidebarSide == SidebarSide.RIGHT,
+                            onClick = { viewModel.onIntent(SettingsContract.Intent.ChangeSidebarSide(SidebarSide.RIGHT)) },
+                            label = { Text("ขอบขวา") }
+                        )
+                    }
+
+                    Column {
+                        val percent = (state.settings.sidebarCollapsedAlpha * 100).roundToInt()
+                        Text("ความเข้มแถบตอนย่อเก็บ: $percent%", style = MaterialTheme.typography.titleSmall)
+                        Slider(
+                            value = state.settings.sidebarCollapsedAlpha,
+                            onValueChange = { viewModel.onIntent(SettingsContract.Intent.ChangeSidebarAlpha(it)) },
+                            valueRange = 0.3f..1.0f
+                        )
+                    }
+                }
+            }
+
+            // หมวด 3: สถานะสิทธิ์ระบบ (System Health)
+            SettingsSectionTitle("3. สถานะสิทธิ์ระบบ (ป้องกันแอปโดนปิด)")
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PermissionStatusRow(
+                        title = "แสดงทับแอปอื่น (Overlay)",
+                        isGranted = hasOverlayPermission,
+                        onOpenSettings = { openOverlaySettings(context) }
+                    )
+                    HorizontalDivider()
+                    PermissionStatusRow(
+                        title = "ตั้งปลุกตรงเวลาเป๊ะ (Exact Alarm)",
+                        isGranted = hasExactAlarmPermission,
+                        onOpenSettings = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    HorizontalDivider()
+                    PermissionStatusRow(
+                        title = "ทำงานเบื้องหลังไม่จำกัดแบต",
+                        isGranted = isIgnoringBattery,
+                        onOpenSettings = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // หมวด 4: จัดการข้อมูล
+            SettingsSectionTitle("4. จัดการข้อมูล")
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ล้างรายการที่เสร็จสิ้นแล้ว", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "มีรายการสถานะเสร็จสิ้น ${state.completedCount} รายการ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        enabled = state.completedCount > 0,
+                        onClick = { viewModel.onIntent(SettingsContract.Intent.ClearCompletedTimers) }
+                    ) {
+                        Text("ล้างทั้งหมด")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PermissionStatusRow(
+    title: String,
+    isGranted: Boolean,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = if (isGranted) "✓ พร้อมใช้งาน" else "✕ ยังไม่ได้เปิดสิทธิ์",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+        }
+        if (!isGranted) {
+            OutlinedButton(onClick = onOpenSettings) {
+                Text("เปิดสิทธิ์")
+            }
+        }
+    }
+}
+
+private fun openOverlaySettings(context: Context) {
+    context.startActivity(
+        Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+    )
+}
+
+private fun checkExactAlarmPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+    val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    return am.canScheduleExactAlarms()
+}
+
+private fun checkBatteryOptimization(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}

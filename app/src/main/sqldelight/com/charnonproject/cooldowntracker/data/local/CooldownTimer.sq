@@ -1,0 +1,79 @@
+import com.charnonproject.cooldowntracker.domain.model.AlertStyle;
+import com.charnonproject.cooldowntracker.domain.model.TimerStatus;
+import com.charnonproject.cooldowntracker.domain.model.TimerType;
+import kotlin.Boolean;
+import kotlin.Int;
+
+CREATE TABLE CooldownTimer (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    groupId INTEGER NOT NULL,
+    presetId INTEGER,
+    title TEXT NOT NULL,
+    note TEXT,
+    timerType TEXT AS TimerType NOT NULL,
+    status TEXT AS TimerStatus NOT NULL,
+    totalDurationMillis INTEGER NOT NULL,
+    targetEndTimeEpoch INTEGER,
+    remainingMillis INTEGER NOT NULL,
+    startedAtEpoch INTEGER,
+    isAutoRepeat INTEGER AS Boolean NOT NULL DEFAULT 0,
+    repeatCount INTEGER AS Int NOT NULL DEFAULT 0,
+    alertStyle TEXT AS AlertStyle NOT NULL DEFAULT 'NOTIFICATION_AND_SOUND',
+    soundUri TEXT,
+    isVibrate INTEGER AS Boolean NOT NULL DEFAULT 1,
+    isPinnedToSidebar INTEGER AS Boolean NOT NULL DEFAULT 1,
+    isPinnedToWidget INTEGER AS Boolean NOT NULL DEFAULT 0,
+    displayOrder INTEGER AS Int NOT NULL DEFAULT 0,
+    updatedAtEpoch INTEGER NOT NULL,
+    FOREIGN KEY (groupId) REFERENCES TimerGroup(id) ON DELETE CASCADE,
+    FOREIGN KEY (presetId) REFERENCES TimerPreset(id) ON DELETE SET NULL
+);
+
+CREATE INDEX idx_cooldown_timer_group ON CooldownTimer(groupId);
+CREATE INDEX idx_cooldown_timer_status ON CooldownTimer(status);
+
+selectAllTimers:
+SELECT * FROM CooldownTimer
+ORDER BY displayOrder ASC, id ASC;
+
+selectTimersByGroupId:
+SELECT * FROM CooldownTimer
+WHERE groupId = ?
+ORDER BY displayOrder ASC, id ASC;
+
+selectRunningTimers:
+SELECT * FROM CooldownTimer
+WHERE status = 'RUNNING'
+ORDER BY targetEndTimeEpoch ASC;
+
+selectSidebarTimers:
+SELECT * FROM CooldownTimer
+WHERE isPinnedToSidebar = 1
+ORDER BY displayOrder ASC, id ASC;
+
+selectTimerById:
+SELECT * FROM CooldownTimer
+WHERE id = ?;
+
+insertTimer:
+INSERT INTO CooldownTimer(
+    groupId, presetId, title, note, timerType, status,
+    totalDurationMillis, targetEndTimeEpoch, remainingMillis, startedAtEpoch,
+    isAutoRepeat, repeatCount, alertStyle, soundUri, isVibrate,
+    isPinnedToSidebar, isPinnedToWidget, displayOrder, updatedAtEpoch
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updateTimerState:
+UPDATE CooldownTimer
+SET status = ?,
+    targetEndTimeEpoch = ?,
+    remainingMillis = ?,
+    startedAtEpoch = ?,
+    repeatCount = ?,
+    updatedAtEpoch = ?
+WHERE id = ?;
+
+deleteTimerById:
+DELETE FROM CooldownTimer
+WHERE id = ?;
