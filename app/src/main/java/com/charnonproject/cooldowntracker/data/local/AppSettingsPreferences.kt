@@ -32,18 +32,15 @@ class AppSettingsPreferences(context: Context) {
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
         val sideName = prefs[KEY_SIDEBAR_SIDE] ?: SidebarSide.RIGHT.name
+        val themeName = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
         AppSettings(
+            themeMode = runCatching { AppThemeMode.valueOf(themeName) }.getOrDefault(AppThemeMode.SYSTEM),
             isSidebarEnabled = prefs[KEY_SIDEBAR_ENABLED] ?: false,
             sidebarSide = runCatching { SidebarSide.valueOf(sideName) }.getOrDefault(SidebarSide.RIGHT),
             sidebarCollapsedAlpha = (prefs[KEY_SIDEBAR_ALPHA] ?: 0.85f).coerceIn(0.3f, 1.0f),
             popupDurationSeconds = prefs[KEY_POPUP_DURATION] ?: 6,
             isSoundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
             isVibrationEnabled = prefs[KEY_VIBRATION_ENABLED] ?: true
-        )
-        val themeName = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
-        AppSettings(
-            themeMode = runCatching { AppThemeMode.valueOf(themeName) }.getOrDefault(AppThemeMode.SYSTEM),
-            // ... ฟิลด์เดิมทั้งหมด
         )
     }
 
