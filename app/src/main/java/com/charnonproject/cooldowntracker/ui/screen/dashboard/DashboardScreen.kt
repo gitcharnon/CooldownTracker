@@ -1,5 +1,7 @@
 package com.charnonproject.cooldowntracker.ui.screen.dashboard
 
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,23 +17,22 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.core.service.TimerForegroundService
-import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
 import com.charnonproject.cooldowntracker.domain.model.TimerGroupModel
 import com.charnonproject.cooldowntracker.domain.model.TimerPresetModel
 import com.charnonproject.cooldowntracker.domain.model.TimerStatus
@@ -41,7 +42,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
-import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 
 private val GROUP_COLOR_PALETTE = listOf(
@@ -91,7 +91,9 @@ fun DashboardScreen(
                 DashboardContract.Effect.StopSidebar -> {
                     OverlaySidebarService.stop(context)
                 }
-                is DashboardContract.Effect.ShowToast -> {}
+                is DashboardContract.Effect.ShowToast -> {
+                    Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -135,12 +137,12 @@ fun DashboardScreen(
                 }
             )
         },
-        floatingActionButton = {
+        bottomBar = {
             if (state.selectedGroup != null) {
-                ExtendedFloatingActionButton(
-                    onClick = { viewModel.onIntent(DashboardContract.Intent.SetAddSheetVisible(true)) },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("เพิ่มคูลดาวน์") }
+                CyberBottomActionBar(
+                    onAddClick = {
+                        viewModel.onIntent(DashboardContract.Intent.SetAddSheetVisible(true))
+                    }
                 )
             }
         }
@@ -268,20 +270,63 @@ fun DashboardScreen(
                         }
                     )
 
-                    // 3. รายการการ์ดตัวจับเวลา
+                    // เรียงการ์ดที่เสร็จสิ้น (COMPLETED) ขึ้นบนสุดอัตโนมัติ
+                    val sortedTimers = remember(currentGroup.timers) {
+                        currentGroup.timers.sortedBy { timer ->
+                            when (timer.status) {
+                                TimerStatus.COMPLETED -> 0
+                                TimerStatus.RUNNING -> 1
+                                TimerStatus.PAUSED -> 2
+                                TimerStatus.IDLE -> 3
+                            }
+                        }
+                    }
+
+                    // แถบคำใบ้การปัด 1 บรรทัด (แสดงเฉพาะเมื่อมีรายการ)
+                    if (sortedTimers.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 4.dp, start = 16.dp, end = 16.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "ปัดขวาเพื่อแก้ไข ➔   ·   ⬅ ปัดซ้ายเพื่อลบ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                                letterSpacing = 0.3.sp
+                            )
+                        }
+                    }
+
+                    // 3. รายการการ์ดตัวจับเวลา (Cyber HUD)
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 16.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(currentGroup.timers, key = { it.id }) { timer ->
-                            TimerItemCard(
+                        items(sortedTimers, key = { it.id }) { timer ->
+                            CyberTimerCard(
                                 timer = timer,
                                 nowMillis = nowMillis,
                                 onStart = { viewModel.onIntent(DashboardContract.Intent.StartTimer(timer.id)) },
                                 onPause = { viewModel.onIntent(DashboardContract.Intent.PauseTimer(timer.id)) },
                                 onReset = { viewModel.onIntent(DashboardContract.Intent.ResetTimer(timer.id)) },
-                                onDelete = { viewModel.onIntent(DashboardContract.Intent.DeleteTimer(timer.id)) }
+                                onEdit = {
+                                    Toast.makeText(
+                                        context,
+                                        "แก้ไข \"${timer.title}\" (กำลังพัฒนา)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onDelete = { viewModel.onIntent(DashboardContract.Intent.DeleteTimer(timer.id)) },
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
@@ -339,6 +384,75 @@ fun DashboardScreen(
                     editingGroup = null
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun CyberBottomActionBar(
+    onAddClick: () -> Unit
+) {
+    val cyberTeal = Color(0xFF14B8A6)
+    val cyberCyan = Color(0xFF06B6D4)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        tonalElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(
+                color = cyberTeal.copy(alpha = 0.25f),
+                thickness = 1.dp
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Surface(
+                    onClick = onAddClick,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = 1.2.dp,
+                        brush = Brush.horizontalGradient(listOf(cyberTeal, cyberCyan))
+                    ),
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    cyberTeal.copy(alpha = 0.22f),
+                                    cyberCyan.copy(alpha = 0.16f)
+                                )
+                            )
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = cyberTeal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "เพิ่มคูลดาวน์ใหม่",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            letterSpacing = 0.4.sp
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -661,85 +775,6 @@ private fun AddPresetDialog(
             TextButton(onClick = onDismiss) { Text("ยกเลิก") }
         }
     )
-}
-
-@Composable
-private fun TimerItemCard(
-    timer: CooldownTimerModel,
-    nowMillis: Long,
-    onStart: () -> Unit,
-    onPause: () -> Unit,
-    onReset: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val liveRemaining = remember(timer, nowMillis) {
-        if (timer.status == TimerStatus.RUNNING && timer.targetEndTimeEpoch != null) {
-            max(0L, timer.targetEndTimeEpoch - nowMillis)
-        } else {
-            timer.remainingMillis
-        }
-    }
-
-    val progress = if (timer.totalDurationMillis > 0) {
-        (liveRemaining.toFloat() / timer.totalDurationMillis.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(64.dp)) {
-                CircularProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxSize(),
-                    strokeWidth = 6.dp
-                )
-                Text(
-                    text = "${(progress * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-
-            Spacer(Modifier.width(16.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(timer.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = formatDuration(liveRemaining),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (timer.isAutoRepeat) {
-                    Text(
-                        text = "วนซ้ำอัตโนมัติ (รอบที่ ${timer.repeatCount + 1})",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-
-            Row {
-                if (timer.status == TimerStatus.RUNNING) {
-                    FilledTonalIconButton(onClick = onPause) {
-                        Text("II", fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    FilledIconButton(onClick = onStart) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Start")
-                    }
-                }
-                IconButton(onClick = onReset) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Reset")
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete")
-                }
-            }
-        }
-    }
 }
 
 @Composable
