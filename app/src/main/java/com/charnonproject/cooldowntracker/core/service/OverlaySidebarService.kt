@@ -13,17 +13,21 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,9 +37,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ServiceCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -45,9 +52,13 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.charnonproject.cooldowntracker.MainActivity
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
+import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.domain.model.AppSettings
 import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
+import com.charnonproject.cooldowntracker.domain.model.SidebarSide
 import com.charnonproject.cooldowntracker.domain.model.TimerPresetModel
 import com.charnonproject.cooldowntracker.domain.model.TimerStatus
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
@@ -67,10 +78,24 @@ import timber.log.Timber
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-import com.charnonproject.cooldowntracker.MainActivity
-import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
-import com.charnonproject.cooldowntracker.domain.model.AppSettings
-import com.charnonproject.cooldowntracker.domain.model.SidebarSide
+
+private data class SidebarGroupInfo(
+    val id: Long,
+    val name: String,
+    val colorHex: String,
+    val presets: List<TimerPresetModel>
+)
+
+private data class SidebarTimerItem(
+    val timer: CooldownTimerModel,
+    val groupId: Long,
+    val groupName: String,
+    val groupColorHex: String
+)
+
+private fun parseSidebarHexColor(hex: String): Color =
+    runCatching { Color(android.graphics.Color.parseColor(hex)) }
+        .getOrDefault(Color(0xFF14B8A6))
 
 class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
@@ -163,33 +188,48 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                     val groups by repository.observeGroupsWithDetails()
                         .collectAsState(initial = emptyList())
 
-                    val activeTimers = remember(groups) {
-                        groups.flatMap { it.timers }.filter {
-                            it.status == TimerStatus.RUNNING || it.status == TimerStatus.PAUSED
+                    val groupInfos = remember(groups) {
+                        groups.map { detail ->
+                            SidebarGroupInfo(
+                                id = detail.group.id,
+                                name = detail.group.name,
+                                colorHex = detail.group.colorHex,
+                                presets = detail.presets
+                            )
                         }
                     }
 
-                    val allPresets = remember(groups) {
-                        groups.flatMap { it.presets }
+                    val activeTimers = remember(groups) {
+                        groups.flatMap { detail ->
+                            detail.timers
+                                .filter { it.status == TimerStatus.RUNNING || it.status == TimerStatus.PAUSED }
+                                .map { timer ->
+                                    SidebarTimerItem(
+                                        timer = timer,
+                                        groupId = detail.group.id,
+                                        groupName = detail.group.name,
+                                        groupColorHex = detail.group.colorHex
+                                    )
+                                }
+                        }
                     }
 
-                    val defaultGroupId = groups.firstOrNull()?.group?.id
                     val settings by settingsPreferences.settingsFlow.collectAsState(initial = AppSettings())
 
-// อัปเดต Gravity ซ้าย/ขวา ทันทีเมื่อเปลี่ยนค่าใน Settings!
+                    // อัปเดต Gravity ซ้าย/ขวา ทันทีเมื่อเปลี่ยนค่าใน Settings
                     LaunchedEffect(settings.sidebarSide) {
-                        val view = composeView ?: return@LaunchedEffect
+                        val targetView = composeView ?: return@LaunchedEffect
                         layoutParams.gravity = Gravity.TOP or if (settings.sidebarSide == SidebarSide.LEFT) {
                             Gravity.START
                         } else {
                             Gravity.END
                         }
-                        windowManager.updateViewLayout(view, layoutParams)
+                        windowManager.updateViewLayout(targetView, layoutParams)
                     }
 
                     SidebarOverlayContent(
+                        groups = groupInfos,
                         timers = activeTimers,
-                        presets = allPresets,
                         sidebarSide = settings.sidebarSide,
                         collapsedAlpha = settings.sidebarCollapsedAlpha,
                         onDragY = { deltaY ->
@@ -199,8 +239,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                         onToggleInputMode = { isInputMode ->
                             setOverlayFocusable(isInputMode)
                         },
-                        onQuickCreateTimer = { title, durationMillis, saveAsPreset ->
-                            val groupId = defaultGroupId ?: return@SidebarOverlayContent
+                        onQuickCreateTimer = { groupId, title, durationMillis, saveAsPreset ->
                             serviceScope.launch {
                                 val now = System.currentTimeMillis()
                                 if (saveAsPreset) {
@@ -311,13 +350,13 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
 @Composable
 private fun SidebarOverlayContent(
-    timers: List<CooldownTimerModel>,
-    presets: List<TimerPresetModel>,
+    groups: List<SidebarGroupInfo>,
+    timers: List<SidebarTimerItem>,
     sidebarSide: SidebarSide,
     collapsedAlpha: Float,
     onDragY: (Float) -> Unit,
     onToggleInputMode: (Boolean) -> Unit,
-    onQuickCreateTimer: (title: String, totalMillis: Long, savePreset: Boolean) -> Unit,
+    onQuickCreateTimer: (groupId: Long, title: String, totalMillis: Long, savePreset: Boolean) -> Unit,
     onStartTimer: (Long) -> Unit,
     onPauseTimer: (Long) -> Unit,
     onLaunchPreset: (Long) -> Unit,
@@ -325,6 +364,15 @@ private fun SidebarOverlayContent(
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var isAddingMode by remember { mutableStateOf(false) }
+    // null = แสดงทุกกลุ่ม, Long = กรองเฉพาะกลุ่มที่เลือก
+    var selectedFilterGroupId by remember { mutableStateOf<Long?>(null) }
+
+    // ถ้ากลุ่มที่กรองอยู่ถูกลบ ให้ดีดกลับเป็น "ทั้งหมด"
+    LaunchedEffect(groups) {
+        if (selectedFilterGroupId != null && groups.none { it.id == selectedFilterGroupId }) {
+            selectedFilterGroupId = null
+        }
+    }
 
     LaunchedEffect(isAddingMode, isExpanded) {
         onToggleInputMode(isExpanded && isAddingMode)
@@ -339,9 +387,13 @@ private fun SidebarOverlayContent(
         }
     }
 
-    val runningCount = timers.count { it.status == TimerStatus.RUNNING }
+    val visibleTimers = remember(timers, selectedFilterGroupId) {
+        if (selectedFilterGroupId == null) timers
+        else timers.filter { it.groupId == selectedFilterGroupId }
+    }
 
-    // มุมโค้งกลับด้านอัตโนมัติตามขอบซ้าย/ขวา
+    val runningCount = timers.count { it.timer.status == TimerStatus.RUNNING }
+
     val panelShape = if (sidebarSide == SidebarSide.LEFT) {
         RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
     } else {
@@ -373,13 +425,14 @@ private fun SidebarOverlayContent(
         }
     } else {
         Surface(
-            shape = panelShape, // ใช้ panelShape เดียวกันด้วย
-            color = Color(0xF50F172A),
+            shape = panelShape,
+            color = Color(0xF50B1120),
+            border = BorderStroke(1.dp, Color(0xFF14B8A6).copy(alpha = 0.45f)),
             tonalElevation = 8.dp,
-            modifier = Modifier.width(280.dp).heightIn(max = 440.dp)
+            modifier = Modifier.width(292.dp).heightIn(max = 470.dp)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                // Header: [⛶ ขยายเต็มจอเข้าแอป]  กำลังทำงาน (N)  [− ย่อเก็บ]
+                // Header: [⛶ เปิดแอป]  ชื่อหัวข้อ  [− ย่อเก็บ]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -403,7 +456,7 @@ private fun SidebarOverlayContent(
                     Spacer(Modifier.width(4.dp))
 
                     Text(
-                        text = if (isAddingMode) "เพิ่มคูลดาวน์ด่วน" else "กำลังทำงาน (${timers.size})",
+                        text = if (isAddingMode) "เพิ่มคูลดาวน์ด่วน" else "กำลังทำงาน (${visibleTimers.size})",
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -426,25 +479,28 @@ private fun SidebarOverlayContent(
                     }
                 }
 
-                // แถบแม่แบบด่วน (1-Tap Presets)
-                if (!isAddingMode && presets.isNotEmpty()) {
+                // แถบฟิลเตอร์กลุ่ม (แสดงเมื่อมีมากกว่า 1 กลุ่ม และไม่ได้อยู่ในหน้าสร้าง)
+                if (!isAddingMode && groups.size > 1) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(vertical = 6.dp)
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
                     ) {
-                        items(presets, key = { it.id }) { preset ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFF1E293B),
-                                modifier = Modifier.clickable { onLaunchPreset(preset.id) }
-                            ) {
-                                Text(
-                                    text = "+ ${preset.title}",
-                                    color = Color(0xFF5EEAD4),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
+                        item {
+                            val isAllSelected = selectedFilterGroupId == null
+                            SidebarGroupChip(
+                                label = "ทั้งหมด",
+                                dotColor = null,
+                                selected = isAllSelected,
+                                onClick = { selectedFilterGroupId = null }
+                            )
+                        }
+                        items(groups, key = { it.id }) { group ->
+                            SidebarGroupChip(
+                                label = group.name,
+                                dotColor = parseSidebarHexColor(group.colorHex),
+                                selected = selectedFilterGroupId == group.id,
+                                onClick = { selectedFilterGroupId = group.id }
+                            )
                         }
                     }
                 }
@@ -454,74 +510,149 @@ private fun SidebarOverlayContent(
 
                 if (isAddingMode) {
                     QuickAddTimerForm(
+                        groups = groups,
+                        initialGroupId = selectedFilterGroupId ?: groups.firstOrNull()?.id,
                         onCancel = { isAddingMode = false },
-                        onSaveAndStart = { title, totalMillis, savePreset ->
-                            onQuickCreateTimer(title, totalMillis, savePreset)
+                        onLaunchPreset = { presetId ->
+                            onLaunchPreset(presetId)
+                            isAddingMode = false
+                        },
+                        onSaveAndStart = { groupId, title, totalMillis, savePreset ->
+                            onQuickCreateTimer(groupId, title, totalMillis, savePreset)
                             isAddingMode = false
                         }
                     )
                 } else {
-                    if (timers.isEmpty()) {
+                    if (visibleTimers.isEmpty()) {
                         Text(
-                            text = "ไม่มีงานที่กำลังเดินเวลาหรือพักอยู่",
+                            text = if (selectedFilterGroupId == null) {
+                                "ไม่มีงานที่กำลังเดินเวลาหรือพักอยู่"
+                            } else {
+                                "ไม่มีงานที่กำลังนับในกลุ่มนี้"
+                            },
                             color = Color(0xFF94A3B8),
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(vertical = 14.dp)
+                            modifier = Modifier.padding(vertical = 16.dp)
                         )
                     } else {
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f, fill = false)
                         ) {
-                            items(timers, key = { it.id }) { timer ->
+                            items(visibleTimers, key = { it.timer.id }) { item ->
+                                val timer = item.timer
                                 val isRunning = timer.status == TimerStatus.RUNNING
+                                val groupColor = parseSidebarHexColor(item.groupColorHex)
                                 val liveRemaining = if (isRunning && timer.targetEndTimeEpoch != null) {
                                     max(0L, timer.targetEndTimeEpoch - nowMillis)
                                 } else {
                                     timer.remainingMillis
                                 }
 
-                                val containerBg = if (isRunning) Color(0xFF134E4A) else Color(0xFF451A03)
-                                val accentTextColor = if (isRunning) Color(0xFF5EEAD4) else Color(0xFFFCD34D)
-                                val statusLabel = if (isRunning) "กำลังนับ" else "พักชั่วคราว"
+                                val containerBg = if (isRunning) {
+                                    groupColor.copy(alpha = 0.16f)
+                                } else {
+                                    Color(0xFF451A03).copy(alpha = 0.65f)
+                                }
+                                val timeColor = if (isRunning) Color(0xFF5EEAD4) else Color(0xFFFCD34D)
 
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(containerBg)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${timer.title} · $statusLabel",
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1
+                                        .border(
+                                            width = 1.dp,
+                                            color = groupColor.copy(alpha = if (isRunning) 0.55f else 0.30f),
+                                            shape = RoundedCornerShape(10.dp)
                                         )
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // แถบสีแนวตั้งประจำกลุ่ม (Cyber Accent Bar)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(36.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(groupColor)
+                                    )
+
+                                    Spacer(Modifier.width(10.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = timer.title,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            // แสดงป้ายชื่อกลุ่มเมื่อดูโหมด "ทั้งหมด"
+                                            if (selectedFilterGroupId == null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = groupColor.copy(alpha = 0.25f)
+                                                ) {
+                                                    Text(
+                                                        text = item.groupName,
+                                                        color = Color.White.copy(alpha = 0.9f),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
                                         Text(
                                             text = formatDuration(liveRemaining),
-                                            color = accentTextColor,
-                                            style = MaterialTheme.typography.titleMedium,
+                                            color = timeColor,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
 
+                                    Spacer(Modifier.width(6.dp))
+
                                     if (isRunning) {
                                         FilledTonalIconButton(
                                             onClick = { onPauseTimer(timer.id) },
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = groupColor.copy(alpha = 0.28f),
+                                                contentColor = Color.White
+                                            ),
                                             modifier = Modifier.size(32.dp)
                                         ) {
-                                            Text("II", fontWeight = FontWeight.Bold)
+                                            Icon(
+                                                imageVector = Icons.Default.Pause,
+                                                contentDescription = "Pause",
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     } else {
                                         FilledIconButton(
                                             onClick = { onStartTimer(timer.id) },
+                                            colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = groupColor,
+                                                contentColor = Color.White
+                                            ),
                                             modifier = Modifier.size(32.dp)
                                         ) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = "Start")
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Start",
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -531,9 +662,9 @@ private fun SidebarOverlayContent(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // ปุ่มเพิ่มคูลดาวน์ด่วนด้านล่างสุด (เต็มความกว้าง กดง่าย)
                     Button(
                         onClick = { isAddingMode = true },
+                        enabled = groups.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(vertical = 8.dp),
@@ -560,15 +691,66 @@ private fun SidebarOverlayContent(
 }
 
 @Composable
-private fun QuickAddTimerForm(
-    onCancel: () -> Unit,
-    onSaveAndStart: (title: String, totalMillis: Long, savePreset: Boolean) -> Unit
+private fun SidebarGroupChip(
+    label: String,
+    dotColor: Color?,
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
+    val activeBorder = dotColor ?: Color(0xFF5EEAD4)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) activeBorder.copy(alpha = 0.26f) else Color(0xFF1E293B),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) activeBorder else Color.White.copy(alpha = 0.12f)
+        )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        ) {
+            if (dotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+            Text(
+                text = label,
+                color = if (selected) Color.White else Color(0xFFCBD5E1),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickAddTimerForm(
+    groups: List<SidebarGroupInfo>,
+    initialGroupId: Long?,
+    onCancel: () -> Unit,
+    onLaunchPreset: (Long) -> Unit,
+    onSaveAndStart: (groupId: Long, title: String, totalMillis: Long, savePreset: Boolean) -> Unit
+) {
+    var selectedGroupId by remember(initialGroupId, groups) {
+        mutableStateOf(initialGroupId ?: groups.firstOrNull()?.id)
+    }
     var title by remember { mutableStateOf("") }
     var hours by remember { mutableStateOf("0") }
     var minutes by remember { mutableStateOf("10") }
     var seconds by remember { mutableStateOf("0") }
     var savePreset by remember { mutableStateOf(false) }
+
+    val selectedGroup = remember(groups, selectedGroupId) {
+        groups.find { it.id == selectedGroupId } ?: groups.firstOrNull()
+    }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = Color.White,
@@ -580,6 +762,55 @@ private fun QuickAddTimerForm(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 1. เลือกกลุ่มปลายทาง
+        if (groups.isNotEmpty()) {
+            Text(
+                text = "เลือกกลุ่ม",
+                color = Color(0xFF94A3B8),
+                style = MaterialTheme.typography.labelSmall
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(groups, key = { it.id }) { group ->
+                    SidebarGroupChip(
+                        label = group.name,
+                        dotColor = parseSidebarHexColor(group.colorHex),
+                        selected = group.id == selectedGroup?.id,
+                        onClick = { selectedGroupId = group.id }
+                    )
+                }
+            }
+        }
+
+        // 2. แม่แบบด่วน (Preset) ของกลุ่มที่เลือก — แตะเพื่อเริ่มทันที!
+        val groupPresets = selectedGroup?.presets.orEmpty()
+        if (groupPresets.isNotEmpty()) {
+            Text(
+                text = "แม่แบบด่วน (แตะเพื่อเริ่มทันที)",
+                color = Color(0xFF5EEAD4),
+                style = MaterialTheme.typography.labelSmall
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(groupPresets, key = { it.id }) { preset ->
+                    Surface(
+                        onClick = { onLaunchPreset(preset.id) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF134E4A),
+                        border = BorderStroke(1.dp, Color(0xFF5EEAD4).copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "▶ ${preset.title}",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        }
+
+        // 3. กรอกคูลดาวน์เอง
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
@@ -633,12 +864,13 @@ private fun QuickAddTimerForm(
             }
             Button(
                 onClick = {
+                    val targetGroupId = selectedGroup?.id ?: return@Button
                     val h = hours.toLongOrNull() ?: 0L
                     val m = minutes.toLongOrNull() ?: 0L
                     val s = seconds.toLongOrNull() ?: 0L
                     val total = ((h * 3600) + (m * 60) + s) * 1000L
                     if (title.isNotBlank() && total > 0L) {
-                        onSaveAndStart(title.trim(), total, savePreset)
+                        onSaveAndStart(targetGroupId, title.trim(), total, savePreset)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),

@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -51,6 +53,13 @@ private val GROUP_COLOR_PALETTE = listOf(
     "#EA580C", // Orange
     "#DC2626", // Red
     "#16A34A"  // Green
+)
+
+private data class SheetGroupOption(
+    val id: Long,
+    val name: String,
+    val colorHex: String,
+    val presets: List<TimerPresetModel>
 )
 
 private fun parseHexColor(hex: String): Color =
@@ -250,26 +259,6 @@ fun DashboardScreen(
 
                 val currentGroup = state.selectedGroup
                 if (currentGroup != null) {
-                    // 2. แถบปุ่มแม่แบบ 1-Tap
-                    PresetRow(
-                        presets = currentGroup.presets,
-                        onLaunchPreset = { presetId ->
-                            viewModel.onIntent(DashboardContract.Intent.LaunchPreset(presetId))
-                        },
-                        onAddPreset = { title, durationMillis ->
-                            viewModel.onIntent(
-                                DashboardContract.Intent.CreatePreset(
-                                    groupId = currentGroup.group.id,
-                                    title = title,
-                                    durationMillis = durationMillis
-                                )
-                            )
-                        },
-                        onDeletePresets = { selectedIds ->
-                            viewModel.onIntent(DashboardContract.Intent.DeletePresets(selectedIds))
-                        }
-                    )
-
                     // เรียงการ์ดที่เสร็จสิ้น (COMPLETED) ขึ้นบนสุดอัตโนมัติ
                     val sortedTimers = remember(currentGroup.timers) {
                         currentGroup.timers.sortedBy { timer ->
@@ -298,53 +287,100 @@ fun DashboardScreen(
                                 letterSpacing = 0.3.sp
                             )
                         }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "ยังไม่มีรายการคูลดาวน์ในกลุ่มนี้\nกดปุ่ม \"เพิ่มคูลดาวน์ใหม่\" ด้านล่างเพื่อเริ่ม หรือเลือกจากแม่แบบด่วน",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
-                    // 3. รายการการ์ดตัวจับเวลา (Cyber HUD)
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 8.dp,
-                            bottom = 16.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(sortedTimers, key = { it.id }) { timer ->
-                            CyberTimerCard(
-                                timer = timer,
-                                nowMillis = nowMillis,
-                                onStart = { viewModel.onIntent(DashboardContract.Intent.StartTimer(timer.id)) },
-                                onPause = { viewModel.onIntent(DashboardContract.Intent.PauseTimer(timer.id)) },
-                                onReset = { viewModel.onIntent(DashboardContract.Intent.ResetTimer(timer.id)) },
-                                onEdit = {
-                                    Toast.makeText(
-                                        context,
-                                        "แก้ไข \"${timer.title}\" (กำลังพัฒนา)",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                onDelete = { viewModel.onIntent(DashboardContract.Intent.DeleteTimer(timer.id)) },
-                                modifier = Modifier.animateItem()
-                            )
+                    // 2. รายการการ์ดตัวจับเวลา (Cyber HUD)
+                    if (sortedTimers.isNotEmpty()) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 8.dp,
+                                bottom = 16.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(sortedTimers, key = { it.id }) { timer ->
+                                CyberTimerCard(
+                                    timer = timer,
+                                    nowMillis = nowMillis,
+                                    onStart = { viewModel.onIntent(DashboardContract.Intent.StartTimer(timer.id)) },
+                                    onPause = { viewModel.onIntent(DashboardContract.Intent.PauseTimer(timer.id)) },
+                                    onReset = { viewModel.onIntent(DashboardContract.Intent.ResetTimer(timer.id)) },
+                                    onEdit = {
+                                        Toast.makeText(
+                                            context,
+                                            "แก้ไข \"${timer.title}\" (กำลังพัฒนา)",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onDelete = { viewModel.onIntent(DashboardContract.Intent.DeleteTimer(timer.id)) },
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // BottomSheet สำหรับสร้างคูลดาวน์ใหม่
+        // BottomSheet สำหรับสร้างคูลดาวน์ใหม่ (รวมเลือกกลุ่ม + แม่แบบด่วน Preset)
         val activeGroupId = state.selectedGroup?.group?.id
         if (state.isAddSheetVisible && activeGroupId != null) {
+            val sheetGroups = remember(state.groups) {
+                state.groups.map { detail ->
+                    SheetGroupOption(
+                        id = detail.group.id,
+                        name = detail.group.name,
+                        colorHex = detail.group.colorHex,
+                        presets = detail.presets
+                    )
+                }
+            }
+
             ModalBottomSheet(
                 onDismissRequest = {
                     viewModel.onIntent(DashboardContract.Intent.SetAddSheetVisible(false))
                 }
             ) {
                 AddTimerSheetContent(
-                    groupId = activeGroupId,
+                    groups = sheetGroups,
+                    initialGroupId = activeGroupId,
                     viewModel = editViewModel,
+                    onLaunchPreset = { presetId, targetGroupId ->
+                        viewModel.onIntent(DashboardContract.Intent.SelectGroup(targetGroupId))
+                        viewModel.onIntent(DashboardContract.Intent.LaunchPreset(presetId))
+                        viewModel.onIntent(DashboardContract.Intent.SetAddSheetVisible(false))
+                    },
+                    onAddPreset = { groupId, title, durationMillis ->
+                        viewModel.onIntent(
+                            DashboardContract.Intent.CreatePreset(
+                                groupId = groupId,
+                                title = title,
+                                durationMillis = durationMillis
+                            )
+                        )
+                    },
+                    onDeletePresets = { selectedIds ->
+                        viewModel.onIntent(DashboardContract.Intent.DeletePresets(selectedIds))
+                    },
+                    onGroupSelected = { targetGroupId ->
+                        viewModel.onIntent(DashboardContract.Intent.SelectGroup(targetGroupId))
+                    },
                     onDismiss = {
                         viewModel.onIntent(DashboardContract.Intent.SetAddSheetVisible(false))
                     }
@@ -573,7 +609,7 @@ private fun PresetRow(
         selectedIds = selectedIds.intersect(validIds)
     }
 
-    Column(modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -583,7 +619,7 @@ private fun PresetRow(
                 text = if (isSelectionMode) {
                     "เลือกไว้ ${selectedIds.size} รายการ (แตะเพื่อเลือกเพิ่ม/ยกเลิก)"
                 } else {
-                    "แม่แบบด่วน (แตะเพื่อเริ่ม · กดค้างเพื่อลบ)"
+                    "แม่แบบด่วน (แตะเพื่อเริ่มทันที · กดค้างเพื่อลบ)"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isSelectionMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -779,11 +815,21 @@ private fun AddPresetDialog(
 
 @Composable
 private fun AddTimerSheetContent(
-    groupId: Long,
+    groups: List<SheetGroupOption>,
+    initialGroupId: Long,
     viewModel: EditTimerViewModel,
+    onLaunchPreset: (presetId: Long, targetGroupId: Long) -> Unit,
+    onAddPreset: (groupId: Long, title: String, durationMillis: Long) -> Unit,
+    onDeletePresets: (Set<Long>) -> Unit,
+    onGroupSelected: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var selectedGroupId by remember(initialGroupId) { mutableStateOf(initialGroupId) }
+
+    val selectedGroup = remember(groups, selectedGroupId) {
+        groups.find { it.id == selectedGroupId } ?: groups.firstOrNull()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.effect.collectLatest { effect ->
@@ -794,11 +840,56 @@ private fun AddTimerSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("สร้างรายการคูลดาวน์ใหม่", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("เพิ่มคูลดาวน์ใหม่", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
+        // 1. เลือกกลุ่มปลายทาง
+        if (groups.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "เลือกกลุ่ม",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(groups, key = { it.id }) { group ->
+                        val isSelected = group.id == selectedGroup?.id
+                        val groupColor = parseHexColor(group.colorHex)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { selectedGroupId = group.id },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(groupColor)
+                                )
+                            },
+                            label = { Text(group.name) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. แม่แบบด่วน (Preset) ของกลุ่มที่เลือก
+        if (selectedGroup != null) {
+            PresetRow(
+                presets = selectedGroup.presets,
+                onLaunchPreset = { presetId -> onLaunchPreset(presetId, selectedGroup.id) },
+                onAddPreset = { title, durationMillis ->
+                    onAddPreset(selectedGroup.id, title, durationMillis)
+                },
+                onDeletePresets = onDeletePresets
+            )
+            HorizontalDivider()
+        }
+
+        // 3. ฟอร์มกรอกคูลดาวน์เอง
         OutlinedTextField(
             value = state.title,
             onValueChange = { viewModel.onIntent(EditTimerContract.Intent.ChangeTitle(it)) },
@@ -849,7 +940,11 @@ private fun AddTimerSheetContent(
         }
 
         Button(
-            onClick = { viewModel.onIntent(EditTimerContract.Intent.SubmitSave(groupId)) },
+            onClick = {
+                val targetId = selectedGroup?.id ?: initialGroupId
+                onGroupSelected(targetId)
+                viewModel.onIntent(EditTimerContract.Intent.SubmitSave(targetId))
+            },
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("บันทึก")
