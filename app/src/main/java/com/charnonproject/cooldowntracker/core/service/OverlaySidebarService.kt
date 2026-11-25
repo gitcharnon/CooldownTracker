@@ -82,6 +82,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.ui.screen.surveysidebar.SurveySidebarContent
 import kotlin.getValue
+import androidx.core.graphics.toColorInt
 
 private data class SidebarGroupInfo(
     val id: Long,
@@ -98,7 +99,7 @@ private data class SidebarTimerItem(
 )
 
 private fun parseSidebarHexColor(hex: String): Color =
-    runCatching { Color(android.graphics.Color.parseColor(hex)) }
+    runCatching { Color(hex.toColorInt()) }
         .getOrDefault(Color(0xFF14B8A6))
 
 class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner {
@@ -117,9 +118,8 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
-    private val lifecycleRegistry = LifecycleRegistry(this)
-
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val lifecycle: Lifecycle
+        field = LifecycleRegistry(this)
     override val savedStateRegistry: SavedStateRegistry
         get() = savedStateRegistryController.savedStateRegistry
 
@@ -127,9 +127,9 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
         super.onCreate()
         isRunning = true
         savedStateRegistryController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         val notification = notificationHelper.buildSidebarNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -143,7 +143,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
             startForeground(NotificationHelper.SIDEBAR_NOTIFICATION_ID, notification)
         }
 
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         showOverlayWindow()
     }
 
@@ -320,7 +320,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                                     )
                                     val created = repository.observeRunningTimers().first()
                                         .maxByOrNull { it.id }
-                                    if (created != null && created.targetEndTimeEpoch != null) {
+                                    if (created?.targetEndTimeEpoch != null) {
                                         alarmScheduler.scheduleExactAlarm(
                                             created.id, created.title, created.targetEndTimeEpoch
                                         )
@@ -362,7 +362,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     override fun onDestroy() {
         isRunning = false
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         serviceScope.cancel()
         composeView?.let { windowManager.removeView(it) }
         composeView = null
