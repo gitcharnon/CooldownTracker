@@ -1,0 +1,298 @@
+package com.charnonproject.cooldowntracker.data.repository
+
+/**
+ * Project: CooldownTracker
+ * File: SurveyRepository
+ * * Description: [...]
+ * * Created by lakec on 11/25/2026 at 3:18 PM
+ * * Update Logs:
+ */
+
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOneOrNull
+import app.cash.sqldelight.db.QueryResult
+import com.charnonproject.cooldowntracker.data.local.SurveyDatabaseQueries
+import com.charnonproject.cooldowntracker.data.local.SurveyEventLog
+import com.charnonproject.cooldowntracker.data.local.SurveyRecord
+import com.charnonproject.cooldowntracker.data.local.SurveySession
+import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
+import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
+import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyRole
+import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
+import com.charnonproject.cooldowntracker.domain.model.SurveySyncStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+interface SurveyRepository {
+    fun observeActiveSession(): Flow<SurveySessionModel?>
+    fun observeRecordsForSession(sessionId: Long): Flow<List<SurveyRecordModel>>
+    fun observeEventsForSession(sessionId: Long): Flow<List<SurveyEventLogModel>>
+
+    suspend fun startNewSession(session: SurveySessionModel, records: List<SurveyRecordModel>): Long
+    suspend fun updateSessionTemplate(sessionId: Long, uri: String?, fileName: String?): QueryResult<Long>
+    suspend fun recordHourlyGrid(
+        recordId: Long,
+        peopleCol1: Int?,
+        peopleCol2: Int?,
+        peopleCol3: Int?,
+        vehicleCol1: Int?,
+        vehicleCol2: Int?,
+        vehicleCol3: Int?,
+        remark: String?
+    ): QueryResult<Long>
+
+    suspend fun appendOvertimeSlot(sessionId: Long, isHalfHour: Boolean)
+    suspend fun toggleRealtimeEvent(sessionId: Long, dayNumber: Int, eventType: SurveyEventType): QueryResult<Long>
+    suspend fun addSpecialEvent(sessionId: Long, dayNumber: Int, note: String)
+    suspend fun endActiveSession(): QueryResult<Long>
+}
+
+class SurveyRepositoryImpl(
+    private val queries: SurveyDatabaseQueries
+) : SurveyRepository {
+
+    override fun observeActiveSession(): Flow<SurveySessionModel?> =
+        queries.selectActiveSession()
+            .asFlow()
+            .mapToOneOrNull(Dispatchers.IO)
+            .map { it?.toModel() }
+
+    override fun observeRecordsForSession(sessionId: Long): Flow<List<SurveyRecordModel>> =
+        queries.selectRecordsBySession(sessionId)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+            .map { list -> list.map { it.toModel() } }
+
+    override fun observeEventsForSession(sessionId: Long): Flow<List<SurveyEventLogModel>> =
+        queries.selectEventsBySession(sessionId)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun startNewSession(
+        session: SurveySessionModel,
+        records: List<SurveyRecordModel>
+    ): Long = withContext(Dispatchers.IO) {
+        var newSessionId = 0L
+        queries.transaction {
+            queries.deactivateAllSessions()
+            queries.insertSession(
+                siteCode = session.siteCode,
+                siteName = session.siteName,
+                workerName = session.workerName,
+                deviceCode = session.deviceCode,
+                dayNumber = session.dayNumber.toLong(),
+                defaultRole = session.defaultRole.name,
+                startEpoch = session.startEpoch,
+                endEpoch = session.endEpoch,
+                minuteOffset = session.minuteOffset.toLong(),
+                sheetWebhookUrl = session.sheetWebhookUrl,
+                templateFileUri = session.templateFileUri,
+                templateFileName = session.templateFileName,
+                isCheckedIn = if (session.isCheckedIn) 1L else 0L
+            )
+            newSessionId = queries.lastInsertRowId().executeAsOne()
+
+            records.forEach { rec ->
+                queries.insertRecord(
+                    sessionId = newSessionId,
+                    slotIndex = rec.slotIndex.toLong(),
+                    dayNumber = rec.dayNumber.toLong(),
+                    shiftType = rec.shiftType.name,
+                    hourIndex = rec.hourIndex.toLong(),
+                    isExtraHalfHour = if (rec.isExtraHalfHour) 1L else 0L,
+                    scheduledEpoch = rec.scheduledEpoch,
+                    peopleCol1 = rec.peopleCol1?.toLong(),
+                    peopleCol2 = rec.peopleCol2?.toLong(),
+                    peopleCol3 = rec.peopleCol3?.toLong(),
+                    vehicleCol1 = rec.vehicleCol1?.toLong(),
+                    vehicleCol2 = rec.vehicleCol2?.toLong(),
+                    vehicleCol3 = rec.vehicleCol3?.toLong(),
+                    remark = rec.remark,
+                    isRecorded = if (rec.isRecorded) 1L else 0L,
+                    syncStatus = rec.syncStatus.name,
+                    recordedAtEpoch = rec.recordedAtEpoch
+                )
+            }
+        }
+        newSessionId
+    }
+
+    override suspend fun updateSessionTemplate(sessionId: Long, uri: String?, fileName: String?) =
+        withContext(Dispatchers.IO) {
+            queries.updateSessionTemplate(
+                templateFileUri = uri,
+                templateFileName = fileName,
+                id = sessionId
+            )
+        }
+
+    override suspend fun recordHourlyGrid(
+        recordId: Long,
+        peopleCol1: Int?,
+        peopleCol2: Int?,
+        peopleCol3: Int?,
+        vehicleCol1: Int?,
+        vehicleCol2: Int?,
+        vehicleCol3: Int?,
+        remark: String?
+    ) = withContext(Dispatchers.IO) {
+        queries.updateRecordGrid(
+            peopleCol1 = peopleCol1?.toLong(),
+            peopleCol2 = peopleCol2?.toLong(),
+            peopleCol3 = peopleCol3?.toLong(),
+            vehicleCol1 = vehicleCol1?.toLong(),
+            vehicleCol2 = vehicleCol2?.toLong(),
+            vehicleCol3 = vehicleCol3?.toLong(),
+            remark = remark?.trim()?.ifBlank { null },
+            recordedAtEpoch = System.currentTimeMillis(),
+            id = recordId
+        )
+    }
+
+    override suspend fun appendOvertimeSlot(sessionId: Long, isHalfHour: Boolean) =
+        withContext(Dispatchers.IO) {
+            val existingRecords = queries.selectRecordsBySession(sessionId).executeAsList()
+            val last = existingRecords.lastOrNull() ?: return@withContext
+
+            val nextSlot = (last.slotIndex.toInt() + 1).coerceAtMost(47)
+            val (dayNum, shift, hourIdx) = SurveyCellMapper.decodeSlot(nextSlot)
+
+            val addedMillis = if (isHalfHour) 30 * 60_000L else 60 * 60_000L
+            val nextScheduledEpoch = last.scheduledEpoch + addedMillis
+            val fmt = SimpleDateFormat("HH:mm", Locale.US)
+            val autoRemark = if (isHalfHour) {
+                "ทำแทน 30 นาที (${fmt.format(Date(last.scheduledEpoch))}-${fmt.format(Date(nextScheduledEpoch))})"
+            } else {
+                "ต่อเวลา +1 ชม."
+            }
+
+            queries.transaction {
+                queries.insertRecord(
+                    sessionId = sessionId,
+                    slotIndex = nextSlot.toLong(),
+                    dayNumber = dayNum.toLong(),
+                    shiftType = shift.name,
+                    hourIndex = hourIdx.toLong(),
+                    isExtraHalfHour = if (isHalfHour) 1L else 0L,
+                    scheduledEpoch = nextScheduledEpoch,
+                    peopleCol1 = null,
+                    peopleCol2 = null,
+                    peopleCol3 = null,
+                    vehicleCol1 = null,
+                    vehicleCol2 = null,
+                    vehicleCol3 = null,
+                    remark = autoRemark,
+                    isRecorded = 0L,
+                    syncStatus = SurveySyncStatus.PENDING.name,
+                    recordedAtEpoch = 0L
+                )
+                queries.updateSessionEndEpoch(nextScheduledEpoch, sessionId)
+            }
+        }
+
+    override suspend fun toggleRealtimeEvent(
+        sessionId: Long,
+        dayNumber: Int,
+        eventType: SurveyEventType
+    ) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val ongoing = queries.selectActiveEventByType(sessionId, eventType.name).executeAsOneOrNull()
+        if (ongoing != null) {
+            queries.stopEventLog(endEpoch = now, id = ongoing.id)
+        } else {
+            val cell = SurveyCellMapper.getEventCell(dayNumber, eventType)
+            queries.insertEventLog(
+                sessionId = sessionId,
+                dayNumber = dayNumber.toLong(),
+                eventType = eventType.name,
+                startEpoch = now,
+                endEpoch = null,
+                note = null,
+                targetCell = cell,
+                syncStatus = SurveySyncStatus.PENDING.name
+            )
+        }
+    }
+
+    override suspend fun addSpecialEvent(sessionId: Long, dayNumber: Int, note: String) =
+        withContext(Dispatchers.IO) {
+            if (note.isBlank()) return@withContext
+            val now = System.currentTimeMillis()
+            val cell = SurveyCellMapper.getEventCell(dayNumber, SurveyEventType.SPECIAL)
+            queries.insertEventLog(
+                sessionId = sessionId,
+                dayNumber = dayNumber.toLong(),
+                eventType = SurveyEventType.SPECIAL.name,
+                startEpoch = now,
+                endEpoch = now,
+                note = note.trim(),
+                targetCell = cell,
+                syncStatus = SurveySyncStatus.PENDING.name
+            )
+        }
+
+    override suspend fun endActiveSession() = withContext(Dispatchers.IO) {
+        queries.deactivateAllSessions()
+    }
+
+    private fun SurveySession.toModel() = SurveySessionModel(
+        id = id,
+        siteCode = siteCode,
+        siteName = siteName,
+        workerName = workerName,
+        deviceCode = deviceCode,
+        dayNumber = dayNumber.toInt(),
+        defaultRole = runCatching { SurveyRole.valueOf(defaultRole) }.getOrDefault(SurveyRole.ROLE_12H),
+        startEpoch = startEpoch,
+        endEpoch = endEpoch,
+        minuteOffset = minuteOffset.toInt(),
+        sheetWebhookUrl = sheetWebhookUrl,
+        templateFileUri = templateFileUri,
+        templateFileName = templateFileName,
+        isCheckedIn = isCheckedIn == 1L,
+        isActive = isActive == 1L
+    )
+
+    private fun SurveyRecord.toModel() = SurveyRecordModel(
+        id = id,
+        sessionId = sessionId,
+        slotIndex = slotIndex.toInt(),
+        dayNumber = dayNumber.toInt(),
+        shiftType = runCatching { SurveyShiftType.valueOf(shiftType) }.getOrDefault(SurveyShiftType.MORNING),
+        hourIndex = hourIndex.toInt(),
+        isExtraHalfHour = isExtraHalfHour == 1L,
+        scheduledEpoch = scheduledEpoch,
+        peopleCol1 = peopleCol1?.toInt(),
+        peopleCol2 = peopleCol2?.toInt(),
+        peopleCol3 = peopleCol3?.toInt(),
+        vehicleCol1 = vehicleCol1?.toInt(),
+        vehicleCol2 = vehicleCol2?.toInt(),
+        vehicleCol3 = vehicleCol3?.toInt(),
+        remark = remark,
+        isRecorded = isRecorded == 1L,
+        syncStatus = runCatching { SurveySyncStatus.valueOf(syncStatus) }.getOrDefault(SurveySyncStatus.PENDING),
+        recordedAtEpoch = recordedAtEpoch
+    )
+
+    private fun SurveyEventLog.toModel() = SurveyEventLogModel(
+        id = id,
+        sessionId = sessionId,
+        dayNumber = dayNumber.toInt(),
+        eventType = runCatching { SurveyEventType.valueOf(eventType) }.getOrDefault(SurveyEventType.SPECIAL),
+        startEpoch = startEpoch,
+        endEpoch = endEpoch,
+        note = note,
+        targetCell = targetCell,
+        syncStatus = runCatching { SurveySyncStatus.valueOf(syncStatus) }.getOrDefault(SurveySyncStatus.PENDING)
+    )
+}

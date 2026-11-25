@@ -10,26 +10,33 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
+import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.DashboardScreen
 import com.charnonproject.cooldowntracker.ui.screen.settings.SettingsScreen
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardScreen
 import com.charnonproject.cooldowntracker.ui.theme.CooldownTrackerTheme
+import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
     private val settingsPreferences: AppSettingsPreferences by inject()
     private var openAddSheetTrigger by mutableStateOf(false)
 
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
@@ -37,8 +44,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by settingsPreferences.settingsFlow
                 .collectAsState(initial = AppSettings())
+            val scope = rememberCoroutineScope()
+
             CooldownTrackerTheme(themeMode = settings.themeMode) {
-                // ขอสิทธิ์แจ้งเตือนอัตโนมัติสำหรับ Android 13-16
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
                     onResult = {}
@@ -51,26 +59,43 @@ class MainActivity : ComponentActivity() {
 
                 var showSettings by remember { mutableStateOf(false) }
 
-                if (showSettings) {
-                    BackHandler { showSettings = false }
-                    SettingsScreen(onBack = { showSettings = false })
-                } else {
-                    DashboardScreen(
-                        openAddSheetOnLaunch = openAddSheetTrigger,
-                        onConsumeOpenAddSheet = { openAddSheetTrigger = false },
-                        onOpenSettings = { showSettings = true },
-                        onRequestOverlayPermission = {
-                            if (!Settings.canDrawOverlays(this@MainActivity)) {
-                                val intent = Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    "package:$packageName".toUri()
-                                )
-                                startActivity(intent)
-                            } else {
-                                OverlaySidebarService.start(this@MainActivity)
-                            }
-                        }
-                    )
+                val onModeChange: (AppMode) -> Unit = { newMode ->
+                    scope.launch { settingsPreferences.setActiveMode(newMode) }
+                }
+
+                val onRequestOverlayPermission: () -> Unit = {
+                    if (!Settings.canDrawOverlays(this@MainActivity)) {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            "package:$packageName".toUri()
+                        )
+                        startActivity(intent)
+                    } else {
+                        OverlaySidebarService.start(this@MainActivity)
+                    }
+                }
+
+                when {
+                    showSettings -> {
+                        BackHandler { showSettings = false }
+                        SettingsScreen(onBack = { showSettings = false })
+                    }
+                    settings.activeMode == AppMode.COOLDOWN -> {
+                        DashboardScreen(
+                            openAddSheetOnLaunch = openAddSheetTrigger,
+                            onConsumeOpenAddSheet = { openAddSheetTrigger = false },
+                            onOpenSettings = { showSettings = true },
+                            onModeChange = onModeChange,
+                            onRequestOverlayPermission = onRequestOverlayPermission
+                        )
+                    }
+                    settings.activeMode == AppMode.TRAFFIC_SURVEY -> {
+                        SurveyDashboardScreen(
+                            onModeChange = onModeChange,
+                            onOpenSettings = { showSettings = true },
+                            onRequestOverlayPermission = onRequestOverlayPermission
+                        )
+                    }
                 }
             }
         }

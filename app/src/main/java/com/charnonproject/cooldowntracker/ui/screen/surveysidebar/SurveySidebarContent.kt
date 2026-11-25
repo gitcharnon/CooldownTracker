@@ -1,0 +1,530 @@
+package com.charnonproject.cooldowntracker.ui.screen.surveysidebar
+
+/**
+ * Project: CooldownTracker
+ * File: SurveySidebarContent
+ * * Description: [...]
+ * * Created by lakec on 11/25/2026 at 3:37 PM
+ * * Update Logs:
+ */
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.charnonproject.cooldowntracker.domain.model.SidebarSide
+import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
+import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyRole
+import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+import kotlin.time.Duration.Companion.seconds
+
+private val HudBg = Color(0xF50B1120)
+private val HudTeal = Color(0xFF14B8A6)
+private val HudNeon = Color(0xFF5EEAD4)
+private val HudAmber = Color(0xFFF59E0B)
+
+@Composable
+fun SurveySidebarContent(
+    session: SurveySessionModel?,
+    records: List<SurveyRecordModel>,
+    events: List<SurveyEventLogModel>,
+    sidebarSide: SidebarSide,
+    collapsedAlpha: Float,
+    onDragY: (Float) -> Unit,
+    onToggleInputMode: (Boolean) -> Unit,
+    onSaveHourlyGrid: (
+        recordId: Long,
+        p1: Int?, p2: Int?, p3: Int?,
+        v1: Int?, v2: Int?, v3: Int?,
+        remark: String?
+    ) -> Unit,
+    onToggleRealtimeEvent: (SurveyEventType) -> Unit,
+    onAddSpecialEvent: (String) -> Unit,
+    onOpenApp: () -> Unit
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    var isQuickLogMode by remember { mutableStateOf(false) }
+    var isSpecialNoteMode by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isExpanded, isQuickLogMode, isSpecialNoteMode) {
+        onToggleInputMode(isExpanded && (isQuickLogMode || isSpecialNoteMode))
+    }
+
+    val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1.seconds)
+        }
+    }
+
+    val nextPending = remember(records) { records.firstOrNull { !it.isRecorded } }
+    val ongoingByType = remember(events) {
+        events.filter { it.isOngoing }.associateBy { it.eventType }
+    }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+
+    val panelShape = if (sidebarSide == SidebarSide.LEFT) {
+        RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
+    } else {
+        RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+    }
+
+    // 1. แถบตอนย่อเก็บติดขอบจอ
+    if (!isExpanded) {
+        val remaining = nextPending?.let { max(0L, it.scheduledEpoch - nowMillis) }
+        val isDue = remaining == 0L
+        val hasOngoingEvent = ongoingByType.isNotEmpty()
+        val handleColor = when {
+            isDue -> HudAmber
+            hasOngoingEvent -> Color(0xFFB45309)
+            session != null -> Color(0xFF0F766E)
+            else -> Color(0xFF1E293B)
+        }
+        val handleText = when {
+            session == null -> "📊"
+            isDue -> "🔔 ลงยอด"
+            hasOngoingEvent -> "⏱ ●${ongoingByType.size}"
+            remaining != null -> {
+                val mins = (remaining / 60_000L).coerceAtMost(99)
+                "📊 ${mins}น."
+            }
+            else -> "✓ ครบ"
+        }
+
+        Box(
+            modifier = Modifier
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDragY(dragAmount.y)
+                    }
+                }
+                .clip(panelShape)
+                .background(handleColor.copy(alpha = collapsedAlpha))
+                .clickable { isExpanded = true }
+                .padding(horizontal = 10.dp, vertical = 18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = handleText,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        return
+    }
+
+    // 2. หน้าต่าง HUD ตอนกางออก
+    Surface(
+        shape = panelShape,
+        color = HudBg,
+        border = BorderStroke(1.dp, HudTeal.copy(alpha = 0.55f)),
+        tonalElevation = 8.dp,
+        modifier = Modifier
+            .width(304.dp)
+            .heightIn(max = 500.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        isQuickLogMode = false
+                        isSpecialNoteMode = false
+                        isExpanded = false
+                        onOpenApp()
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Text("⛶", color = HudNeon, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                Text(
+                    text = when {
+                        isQuickLogMode -> "ลงยอดด่วน (กริด 3+3)"
+                        isSpecialNoteMode -> "เหตุการณ์พิเศษ (แถว 53)"
+                        session != null -> session.siteName
+                        else -> "Field Survey HUD"
+                    },
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                IconButton(
+                    onClick = {
+                        isQuickLogMode = false
+                        isSpecialNoteMode = false
+                        isExpanded = false
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Text("−", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            Spacer(Modifier.height(8.dp))
+
+            when {
+                session == null -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "ยังไม่ได้เริ่มกะในโหมด Field Survey",
+                            color = Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(
+                            onClick = {
+                                isExpanded = false
+                                onOpenApp()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("เปิดแอปเพื่อตั้งค่ากะ", color = Color.White)
+                        }
+                    }
+                }
+
+                isQuickLogMode && nextPending != null -> {
+                    SidebarQuickGridForm(
+                        record = nextPending,
+                        defaultRole = session.defaultRole,
+                        onCancel = { isQuickLogMode = false },
+                        onSave = { p1, p2, p3, v1, v2, v3, remark ->
+                            onSaveHourlyGrid(nextPending.id, p1, p2, p3, v1, v2, v3, remark)
+                            isQuickLogMode = false
+                        }
+                    )
+                }
+
+                isSpecialNoteMode -> {
+                    SidebarSpecialNoteForm(
+                        onCancel = { isSpecialNoteMode = false },
+                        onSave = { note ->
+                            onAddSpecialEvent(note)
+                            isSpecialNoteMode = false
+                        }
+                    )
+                }
+
+                else -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        // ก. การ์ดรอบถัดไป + ปุ่มลงยอดด่วน
+                        if (nextPending != null) {
+                            val remaining = max(0L, nextPending.scheduledEpoch - nowMillis)
+                            val isDue = remaining == 0L
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isDue) HudAmber.copy(alpha = 0.2f) else HudTeal.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, if (isDue) HudAmber else HudTeal.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "ว.${nextPending.dayNumber} ${nextPending.shiftType.displayName} ชม.${nextPending.hourIndex}",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "รอบ ${timeFmt.format(Date(nextPending.scheduledEpoch))}",
+                                                color = Color(0xFF94A3B8),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                        Text(
+                                            text = formatDuration(remaining),
+                                            color = if (isDue) HudAmber else HudNeon,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = { isQuickLogMode = true },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isDue) HudAmber else HudTeal
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("ลงยอดรอบนี้", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "✓ ลงยอดครบทุกชั่วโมงในกะแล้ว",
+                                color = HudNeon,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // ข. ปุ่ม Toggle เหตุการณ์เรียลไทม์ (แถว 48–53)
+                        Text(
+                            text = "เหตุการณ์เรียลไทม์ (แตะเปิด / แตะปิด)",
+                            color = Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+
+                        val toggleTypes = SurveyEventType.entries.filter { it.isToggle }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            toggleTypes.chunked(2).forEach { rowItems ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    rowItems.forEach { type ->
+                                        val activeLog = ongoingByType[type]
+                                        val isOn = activeLog != null
+                                        Surface(
+                                            onClick = { onToggleRealtimeEvent(type) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isOn) HudAmber.copy(alpha = 0.28f) else Color(0xFF1E293B),
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (isOn) HudAmber else Color.White.copy(alpha = 0.14f)
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = "${type.emoji} ${type.label}",
+                                                    color = if (isOn) HudAmber else Color.White,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                                if (isOn) {
+                                                    Text(
+                                                        text = "${timeFmt.format(Date(activeLog.startEpoch))}...",
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (rowItems.size == 1) {
+                                        // วางปุ่มเหตุการณ์พิเศษคู่กับปุ่มที่ 5 ให้เต็มแถวพอดี
+                                        Surface(
+                                            onClick = { isSpecialNoteMode = true },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF1E293B),
+                                            border = BorderStroke(1.dp, HudNeon.copy(alpha = 0.35f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "⚡ พิเศษ",
+                                                    color = HudNeon,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarQuickGridForm(
+    record: SurveyRecordModel,
+    defaultRole: SurveyRole,
+    onCancel: () -> Unit,
+    onSave: (Int?, Int?, Int?, Int?, Int?, Int?, String?) -> Unit
+) {
+    var p1 by remember { mutableStateOf(record.peopleCol1?.toString().orEmpty()) }
+    var p2 by remember { mutableStateOf(record.peopleCol2?.toString().orEmpty()) }
+    var p3 by remember { mutableStateOf(record.peopleCol3?.toString().orEmpty()) }
+    var v1 by remember { mutableStateOf(record.vehicleCol1?.toString().orEmpty()) }
+    var v2 by remember { mutableStateOf(record.vehicleCol2?.toString().orEmpty()) }
+    var v3 by remember { mutableStateOf(record.vehicleCol3?.toString().orEmpty()) }
+    var remark by remember { mutableStateOf(record.remark.orEmpty()) }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.verticalScroll(rememberScrollState())
+    ) {
+        Text(
+            text = "ว.${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
+            color = HudNeon,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text("คนผ่าน (ช่อง 1 / 2 / 3)", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.labelSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SidebarNumField(p1, { p1 = it }, "1", defaultRole.columnIndex == 1, Modifier.weight(1f))
+            SidebarNumField(p2, { p2 = it }, "2", defaultRole.columnIndex == 2, Modifier.weight(1f))
+            SidebarNumField(p3, { p3 = it }, "3", defaultRole.columnIndex == 3, Modifier.weight(1f))
+        }
+
+        Text("รถผ่าน (ช่อง 1 / 2 / 3)", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.labelSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SidebarNumField(v1, { v1 = it }, "1", defaultRole.columnIndex == 1, Modifier.weight(1f))
+            SidebarNumField(v2, { v2 = it }, "2", defaultRole.columnIndex == 2, Modifier.weight(1f))
+            SidebarNumField(v3, { v3 = it }, "3", defaultRole.columnIndex == 3, Modifier.weight(1f))
+        }
+
+        OutlinedTextField(
+            value = remark,
+            onValueChange = { remark = it },
+            label = { Text("หมายเหตุ", fontSize = 11.sp) },
+            singleLine = true,
+            colors = sidebarFieldColors(false),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text("ยกเลิก", color = Color(0xFF94A3B8), fontSize = 12.sp)
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        p1.toIntOrNull(), p2.toIntOrNull(), p3.toIntOrNull(),
+                        v1.toIntOrNull(), v2.toIntOrNull(), v3.toIntOrNull(),
+                        remark
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("บันทึก", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarNumField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(it.filter(Char::isDigit).take(6)) },
+        label = { Text(label, fontSize = 10.sp) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        colors = sidebarFieldColors(highlighted),
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun SidebarSpecialNoteForm(
+    onCancel: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var note by remember { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text("รายละเอียดเหตุการณ์พิเศษ", fontSize = 11.sp) },
+            colors = sidebarFieldColors(true),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text("ยกเลิก", color = Color(0xFF94A3B8))
+            }
+            Button(
+                onClick = { if (note.isNotBlank()) onSave(note) },
+                colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("บันทึก", color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun sidebarFieldColors(highlighted: Boolean) = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color.White,
+    unfocusedTextColor = Color.White,
+    focusedBorderColor = HudNeon,
+    unfocusedBorderColor = if (highlighted) HudTeal else Color(0xFF475569),
+    focusedLabelColor = HudNeon,
+    unfocusedLabelColor = if (highlighted) HudNeon else Color(0xFF94A3B8)
+)

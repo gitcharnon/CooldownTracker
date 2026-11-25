@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
+import com.charnonproject.cooldowntracker.domain.model.AppMode
+import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
 
 private val GROUP_COLOR_PALETTE = listOf(
     "#0D9488", // Teal
@@ -74,7 +76,8 @@ fun DashboardScreen(
     openAddSheetOnLaunch: Boolean = false,
     onConsumeOpenAddSheet: () -> Unit = {},
     onRequestOverlayPermission: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onModeChange: (AppMode) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -125,7 +128,12 @@ fun DashboardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Cooldown Tracker", fontWeight = FontWeight.Bold) },
+                title = {
+                    ModeSwitcherDropdown(
+                        activeMode = AppMode.COOLDOWN,
+                        onModeSelected = onModeChange
+                    )
+                },
                 actions = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

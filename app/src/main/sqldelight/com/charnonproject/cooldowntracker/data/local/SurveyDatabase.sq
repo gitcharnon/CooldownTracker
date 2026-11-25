@@ -1,0 +1,143 @@
+-- 1. ตารางเก็บข้อมูลกะการทำงาน (Survey Session)
+CREATE TABLE SurveySession (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    siteCode TEXT NOT NULL,
+    siteName TEXT NOT NULL,
+    workerName TEXT NOT NULL,
+    deviceCode TEXT NOT NULL,
+    dayNumber INTEGER NOT NULL DEFAULT 1,
+    defaultRole TEXT NOT NULL DEFAULT 'ROLE_12H',
+    startEpoch INTEGER NOT NULL,
+    endEpoch INTEGER NOT NULL,
+    minuteOffset INTEGER NOT NULL DEFAULT 30,
+    sheetWebhookUrl TEXT,
+    templateFileUri TEXT,
+    templateFileName TEXT,
+    isCheckedIn INTEGER NOT NULL DEFAULT 0,
+    isActive INTEGER NOT NULL DEFAULT 1
+);
+
+-- 2. ตารางเก็บยอดรายชั่วโมงแบบกริด 3+3 ช่องผู้ปฏิบัติงาน (เก็บ NULL เมื่อว่าง ไม่เขียน 0 ทับสูตร Excel)
+CREATE TABLE SurveyRecord (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sessionId INTEGER NOT NULL,
+    slotIndex INTEGER NOT NULL,
+    dayNumber INTEGER NOT NULL,
+    shiftType TEXT NOT NULL,
+    hourIndex INTEGER NOT NULL,
+    isExtraHalfHour INTEGER NOT NULL DEFAULT 0,
+    scheduledEpoch INTEGER NOT NULL,
+    peopleCol1 INTEGER,
+    peopleCol2 INTEGER,
+    peopleCol3 INTEGER,
+    vehicleCol1 INTEGER,
+    vehicleCol2 INTEGER,
+    vehicleCol3 INTEGER,
+    remark TEXT,
+    isRecorded INTEGER NOT NULL DEFAULT 0,
+    syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+    recordedAtEpoch INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (sessionId) REFERENCES SurveySession(id) ON DELETE CASCADE
+);
+
+-- 3. ตารางบันทึกเหตุการณ์เรียลไทม์ (แถว 48–53: แผงลอย, ตลาดนัด, ฝนตก, ทำถนน, พัก/ห้องน้ำ, พิเศษ)
+CREATE TABLE SurveyEventLog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sessionId INTEGER NOT NULL,
+    dayNumber INTEGER NOT NULL DEFAULT 1,
+    eventType TEXT NOT NULL,
+    startEpoch INTEGER NOT NULL,
+    endEpoch INTEGER,
+    note TEXT,
+    targetCell TEXT NOT NULL,
+    syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+    FOREIGN KEY (sessionId) REFERENCES SurveySession(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_survey_record_session ON SurveyRecord(sessionId);
+CREATE INDEX idx_survey_record_slot ON SurveyRecord(slotIndex);
+CREATE INDEX idx_survey_record_sync ON SurveyRecord(syncStatus);
+CREATE INDEX idx_survey_event_session ON SurveyEventLog(sessionId);
+
+-- Queries: SurveySession
+selectActiveSession:
+SELECT * FROM SurveySession WHERE isActive = 1 ORDER BY id DESC LIMIT 1;
+
+deactivateAllSessions:
+UPDATE SurveySession SET isActive = 0 WHERE isActive = 1;
+
+insertSession:
+INSERT INTO SurveySession(
+    siteCode, siteName, workerName, deviceCode, dayNumber, defaultRole,
+    startEpoch, endEpoch, minuteOffset, sheetWebhookUrl,
+    templateFileUri, templateFileName, isCheckedIn, isActive
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1);
+
+lastInsertRowId:
+SELECT last_insert_rowid();
+
+updateSessionEndEpoch:
+UPDATE SurveySession SET endEpoch = ? WHERE id = ?;
+
+updateSessionTemplate:
+UPDATE SurveySession SET templateFileUri = ?, templateFileName = ? WHERE id = ?;
+
+markSessionCheckedIn:
+UPDATE SurveySession SET isCheckedIn = 1 WHERE id = ?;
+
+-- Queries: SurveyRecord
+selectRecordsBySession:
+SELECT * FROM SurveyRecord WHERE sessionId = ? ORDER BY scheduledEpoch ASC, id ASC;
+
+selectRecordById:
+SELECT * FROM SurveyRecord WHERE id = ?;
+
+insertRecord:
+INSERT INTO SurveyRecord(
+    sessionId, slotIndex, dayNumber, shiftType, hourIndex, isExtraHalfHour,
+    scheduledEpoch, peopleCol1, peopleCol2, peopleCol3,
+    vehicleCol1, vehicleCol2, vehicleCol3,
+    remark, isRecorded, syncStatus, recordedAtEpoch
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updateRecordGrid:
+UPDATE SurveyRecord
+SET peopleCol1 = ?,
+    peopleCol2 = ?,
+    peopleCol3 = ?,
+    vehicleCol1 = ?,
+    vehicleCol2 = ?,
+    vehicleCol3 = ?,
+    remark = ?,
+    isRecorded = 1,
+    syncStatus = 'PENDING',
+    recordedAtEpoch = ?
+WHERE id = ?;
+
+updateRecordScheduledEpoch:
+UPDATE SurveyRecord SET scheduledEpoch = ? WHERE id = ?;
+
+updateRecordSyncStatus:
+UPDATE SurveyRecord SET syncStatus = ? WHERE id = ?;
+
+-- Queries: SurveyEventLog
+selectEventsBySession:
+SELECT * FROM SurveyEventLog WHERE sessionId = ? ORDER BY startEpoch DESC;
+
+selectActiveEventByType:
+SELECT * FROM SurveyEventLog
+WHERE sessionId = ? AND eventType = ? AND endEpoch IS NULL
+ORDER BY id DESC LIMIT 1;
+
+insertEventLog:
+INSERT INTO SurveyEventLog(
+    sessionId, dayNumber, eventType, startEpoch, endEpoch, note, targetCell, syncStatus
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+stopEventLog:
+UPDATE SurveyEventLog
+SET endEpoch = ?, syncStatus = 'PENDING'
+WHERE id = ?;
+
+deleteEventLog:
+DELETE FROM SurveyEventLog WHERE id = ?;

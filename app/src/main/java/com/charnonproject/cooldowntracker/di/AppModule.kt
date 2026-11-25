@@ -9,6 +9,8 @@ import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.CooldownTrackerDatabase
 import com.charnonproject.cooldowntracker.data.local.DatabaseAdapters
+import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.data.repository.SurveyRepositoryImpl
 import com.charnonproject.cooldowntracker.data.repository.TimerRepositoryImpl
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
@@ -19,6 +21,7 @@ import com.charnonproject.cooldowntracker.domain.usecase.StartTimerUseCase
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.DashboardViewModel
 import com.charnonproject.cooldowntracker.ui.screen.edit.EditTimerViewModel
 import com.charnonproject.cooldowntracker.ui.screen.settings.SettingsViewModel
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardViewModel
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -58,6 +61,8 @@ val appModule = module {
         )
     }
 
+    single { get<CooldownTrackerDatabase>().surveyDatabaseQueries }
+
     // 3. แยก Queries ออกมาให้ Repository ฉีดไปใช้งานได้ทันที
     single { get<CooldownTrackerDatabase>().timerGroupQueries }
     single { get<CooldownTrackerDatabase>().timerPresetQueries }
@@ -71,6 +76,7 @@ val appModule = module {
             timerQueries = get()
         )
     }
+    single<SurveyRepository> { SurveyRepositoryImpl(queries = get()) }
 
     // 5. Core Alarm Scheduler
     single<AlarmScheduler> { AndroidAlarmScheduler(androidContext()) }
@@ -81,6 +87,7 @@ val appModule = module {
     factory { ResetTimerUseCase(repository = get(), alarmScheduler = get()) }
     factory { LaunchPresetUseCase(repository = get()) }
     factory { HandleTimerExpiredUseCase(repository = get(), alarmScheduler = get()) }
+
 
     // 7. Notification Helper
     single { NotificationHelper(androidContext()) }
@@ -100,4 +107,6 @@ val appModule = module {
     }
     viewModel { EditTimerViewModel(repository = get()) }
     viewModel { SettingsViewModel(settingsPreferences = get(), repository = get()) }
+    viewModel { SurveyDashboardViewModel(repository = get(), settingsPreferences = get()) }
+
 }

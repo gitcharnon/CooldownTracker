@@ -9,20 +9,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
 import com.charnonproject.cooldowntracker.domain.model.AppThemeMode
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
-/**
- * Project: CooldownTracker
- * File: AppSettingsPreferences
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 7:32 PM
- * * Update Logs:
- */
-
 
 class AppSettingsPreferences(context: Context) {
 
@@ -31,9 +24,11 @@ class AppSettingsPreferences(context: Context) {
     )
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
+        val modeName = prefs[KEY_ACTIVE_MODE] ?: AppMode.COOLDOWN.name
         val sideName = prefs[KEY_SIDEBAR_SIDE] ?: SidebarSide.RIGHT.name
         val themeName = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
         AppSettings(
+            activeMode = runCatching { AppMode.valueOf(modeName) }.getOrDefault(AppMode.COOLDOWN),
             themeMode = runCatching { AppThemeMode.valueOf(themeName) }.getOrDefault(AppThemeMode.SYSTEM),
             isSidebarEnabled = prefs[KEY_SIDEBAR_ENABLED] ?: false,
             sidebarSide = runCatching { SidebarSide.valueOf(sideName) }.getOrDefault(SidebarSide.RIGHT),
@@ -45,6 +40,10 @@ class AppSettingsPreferences(context: Context) {
     }
 
     val isSidebarEnabled: Flow<Boolean> = settingsFlow.map { it.isSidebarEnabled }
+
+    suspend fun setActiveMode(mode: AppMode) {
+        dataStore.edit { it[KEY_ACTIVE_MODE] = mode.name }
+    }
 
     suspend fun setSidebarEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_SIDEBAR_ENABLED] = enabled }
@@ -75,6 +74,7 @@ class AppSettingsPreferences(context: Context) {
     }
 
     companion object {
+        private val KEY_ACTIVE_MODE = stringPreferencesKey("active_mode")
         private val KEY_SIDEBAR_ENABLED = booleanPreferencesKey("sidebar_enabled")
         private val KEY_SIDEBAR_SIDE = stringPreferencesKey("sidebar_side")
         private val KEY_SIDEBAR_ALPHA = floatPreferencesKey("sidebar_alpha")

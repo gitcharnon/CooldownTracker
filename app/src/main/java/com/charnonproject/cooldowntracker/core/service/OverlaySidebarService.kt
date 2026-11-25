@@ -56,6 +56,7 @@ import com.charnonproject.cooldowntracker.MainActivity
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
 import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
@@ -78,6 +79,9 @@ import timber.log.Timber
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+import com.charnonproject.cooldowntracker.domain.model.AppMode
+import com.charnonproject.cooldowntracker.ui.screen.surveysidebar.SurveySidebarContent
+import kotlin.getValue
 
 private data class SidebarGroupInfo(
     val id: Long,
@@ -106,6 +110,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
     private val notificationHelper: NotificationHelper by inject()
     private val launchPresetUseCase: LaunchPresetUseCase by inject()
     private val settingsPreferences: AppSettingsPreferences by inject()
+    private val surveyRepository: SurveyRepository by inject()
 
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
@@ -227,74 +232,126 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                         windowManager.updateViewLayout(targetView, layoutParams)
                     }
 
-                    SidebarOverlayContent(
-                        groups = groupInfos,
-                        timers = activeTimers,
-                        sidebarSide = settings.sidebarSide,
-                        collapsedAlpha = settings.sidebarCollapsedAlpha,
-                        onDragY = { deltaY ->
-                            layoutParams.y = (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
-                            windowManager.updateViewLayout(this, layoutParams)
-                        },
-                        onToggleInputMode = { isInputMode ->
-                            setOverlayFocusable(isInputMode)
-                        },
-                        onQuickCreateTimer = { groupId, title, durationMillis, saveAsPreset ->
-                            serviceScope.launch {
-                                val now = System.currentTimeMillis()
-                                if (saveAsPreset) {
-                                    repository.insertPreset(
-                                        TimerPresetModel(
+                    if (settings.activeMode == AppMode.TRAFFIC_SURVEY) {
+                        val activeSession by surveyRepository.observeActiveSession()
+                            .collectAsState(initial = null)
+                        val surveyRecords by remember(activeSession?.id) {
+                            activeSession?.let { surveyRepository.observeRecordsForSession(it.id) }
+                                ?: kotlinx.coroutines.flow.flowOf(emptyList())
+                        }.collectAsState(initial = emptyList())
+                        val surveyEvents by remember(activeSession?.id) {
+                            activeSession?.let { surveyRepository.observeEventsForSession(it.id) }
+                                ?: kotlinx.coroutines.flow.flowOf(emptyList())
+                        }.collectAsState(initial = emptyList())
+
+                        SurveySidebarContent(
+                            session = activeSession,
+                            records = surveyRecords,
+                            events = surveyEvents,
+                            sidebarSide = settings.sidebarSide,
+                            collapsedAlpha = settings.sidebarCollapsedAlpha,
+                            onDragY = { deltaY ->
+                                layoutParams.y = (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
+                                windowManager.updateViewLayout(this, layoutParams)
+                            },
+                            onToggleInputMode = { isInputMode -> setOverlayFocusable(isInputMode) },
+                            onSaveHourlyGrid = { recordId, p1, p2, p3, v1, v2, v3, remark ->
+                                serviceScope.launch {
+                                    surveyRepository.recordHourlyGrid(recordId, p1, p2, p3, v1, v2, v3, remark)
+                                }
+                            },
+                            onToggleRealtimeEvent = { eventType ->
+                                val s = activeSession ?: return@SurveySidebarContent
+                                val dayNum = surveyRecords.firstOrNull { !it.isRecorded }?.dayNumber ?: s.dayNumber
+                                serviceScope.launch {
+                                    surveyRepository.toggleRealtimeEvent(s.id, dayNum, eventType)
+                                }
+                            },
+                            onAddSpecialEvent = { note ->
+                                val s = activeSession ?: return@SurveySidebarContent
+                                val dayNum = surveyRecords.firstOrNull { !it.isRecorded }?.dayNumber ?: s.dayNumber
+                                serviceScope.launch {
+                                    surveyRepository.addSpecialEvent(s.id, dayNum, note)
+                                }
+                            },
+                            onOpenApp = {
+                                val intent = Intent(this@OverlaySidebarService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                }
+                                startActivity(intent)
+                            }
+                        )
+                    } else {
+                        SidebarOverlayContent(
+                            groups = groupInfos,
+                            timers = activeTimers,
+                            sidebarSide = settings.sidebarSide,
+                            collapsedAlpha = settings.sidebarCollapsedAlpha,
+                            onDragY = { deltaY ->
+                                layoutParams.y = (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
+                                windowManager.updateViewLayout(this, layoutParams)
+                            },
+                            onToggleInputMode = { isInputMode ->
+                                setOverlayFocusable(isInputMode)
+                            },
+                            onQuickCreateTimer = { groupId, title, durationMillis, saveAsPreset ->
+                                serviceScope.launch {
+                                    val now = System.currentTimeMillis()
+                                    if (saveAsPreset) {
+                                        repository.insertPreset(
+                                            TimerPresetModel(
+                                                groupId = groupId,
+                                                title = title,
+                                                defaultDurationMillis = durationMillis
+                                            )
+                                        )
+                                    }
+                                    repository.insertTimer(
+                                        CooldownTimerModel(
                                             groupId = groupId,
                                             title = title,
-                                            defaultDurationMillis = durationMillis
+                                            status = TimerStatus.RUNNING,
+                                            totalDurationMillis = durationMillis,
+                                            targetEndTimeEpoch = now + durationMillis,
+                                            remainingMillis = durationMillis,
+                                            startedAtEpoch = now,
+                                            updatedAtEpoch = now
                                         )
                                     )
+                                    val created = repository.observeRunningTimers().first()
+                                        .maxByOrNull { it.id }
+                                    if (created != null && created.targetEndTimeEpoch != null) {
+                                        alarmScheduler.scheduleExactAlarm(
+                                            created.id, created.title, created.targetEndTimeEpoch
+                                        )
+                                    }
+                                    TimerForegroundService.startService(this@OverlaySidebarService)
                                 }
-                                repository.insertTimer(
-                                    CooldownTimerModel(
-                                        groupId = groupId,
-                                        title = title,
-                                        status = TimerStatus.RUNNING,
-                                        totalDurationMillis = durationMillis,
-                                        targetEndTimeEpoch = now + durationMillis,
-                                        remainingMillis = durationMillis,
-                                        startedAtEpoch = now,
-                                        updatedAtEpoch = now
-                                    )
-                                )
-                                val created = repository.observeRunningTimers().first()
-                                    .maxByOrNull { it.id }
-                                if (created != null && created.targetEndTimeEpoch != null) {
-                                    alarmScheduler.scheduleExactAlarm(
-                                        created.id, created.title, created.targetEndTimeEpoch
-                                    )
+                            },
+                            onStartTimer = { id ->
+                                serviceScope.launch {
+                                    startTimerUseCase(id)
+                                    TimerForegroundService.startService(this@OverlaySidebarService)
                                 }
-                                TimerForegroundService.startService(this@OverlaySidebarService)
+                            },
+                            onPauseTimer = { id ->
+                                serviceScope.launch { pauseTimerUseCase(id) }
+                            },
+                            onLaunchPreset = { presetId ->
+                                serviceScope.launch {
+                                    launchPresetUseCase(presetId)
+                                    TimerForegroundService.startService(this@OverlaySidebarService)
+                                }
+                            },
+                            onOpenApp = {
+                                val intent = Intent(this@OverlaySidebarService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                }
+                                startActivity(intent)
                             }
-                        },
-                        onStartTimer = { id ->
-                            serviceScope.launch {
-                                startTimerUseCase(id)
-                                TimerForegroundService.startService(this@OverlaySidebarService)
-                            }
-                        },
-                        onPauseTimer = { id ->
-                            serviceScope.launch { pauseTimerUseCase(id) }
-                        },
-                        onLaunchPreset = { presetId ->
-                            serviceScope.launch {
-                                launchPresetUseCase(presetId)
-                                TimerForegroundService.startService(this@OverlaySidebarService)
-                            }
-                        },
-                        onOpenApp = {
-                            val intent = Intent(this@OverlaySidebarService, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            startActivity(intent)
-                        }
-                    )
+                        )
+                    }
+
                 }
             }
         }
