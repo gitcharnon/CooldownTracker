@@ -18,6 +18,7 @@ object SurveyDashboardContract {
 
     data class State(
         val isLoading: Boolean = true,
+        val isSyncing: Boolean = false,
         val activeSession: SurveySessionModel? = null,
         val records: List<SurveyRecordModel> = emptyList(),
         val events: List<SurveyEventLogModel> = emptyList(),
@@ -54,6 +55,9 @@ object SurveyDashboardContract {
             val uri: String,
             val fileName: String
         ) : Intent
+        data class UpdateWebhookUrl(val url: String) : Intent
+        data object SyncToGoogleSheet : Intent
+        data object ExportExcelAndShare : Intent
 
         data class RecordHourlyGrid(
             val recordId: Long,
@@ -76,6 +80,7 @@ object SurveyDashboardContract {
     sealed interface Effect {
         data object RequestOverlayPermission : Effect
         data object StopSidebar : Effect
+        data class ShareExcelUri(val uriString: String) : Effect
         data class ShowToast(val message: String) : Effect
     }
 }

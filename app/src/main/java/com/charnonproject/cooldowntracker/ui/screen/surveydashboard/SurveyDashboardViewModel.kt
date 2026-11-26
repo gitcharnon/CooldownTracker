@@ -11,11 +11,14 @@ package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
+import com.charnonproject.cooldowntracker.data.remote.SurveySheetSyncClient
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -28,8 +31,12 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class SurveyDashboardViewModel(
     private val repository: SurveyRepository,
-    private val settingsPreferences: AppSettingsPreferences
+    private val settingsPreferences: AppSettingsPreferences,
+    private val syncClient: SurveySheetSyncClient,
+    private val excelExporter: SurveyExcelExporter
 ) : ViewModel() {
+
+    private val isSyncing = MutableStateFlow(false)
 
     private val sessionWithDetails = repository.observeActiveSession().flatMapLatest { session ->
         if (session == null) {
@@ -46,10 +53,12 @@ class SurveyDashboardViewModel(
 
     val state: StateFlow<SurveyDashboardContract.State> = combine(
         sessionWithDetails,
-        settingsPreferences.isSidebarEnabled
-    ) { (session, records, events), sidebarEnabled ->
+        settingsPreferences.isSidebarEnabled,
+        isSyncing
+    ) { (session, records, events), sidebarEnabled, syncing ->
         SurveyDashboardContract.State(
             isLoading = false,
+            isSyncing = syncing,
             activeSession = session,
             records = records,
             events = events,
@@ -74,6 +83,15 @@ class SurveyDashboardViewModel(
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("ผูกไฟล์ ${intent.fileName} แล้ว"))
                 }
             }
+            is SurveyDashboardContract.Intent.UpdateWebhookUrl -> {
+                val session = state.value.activeSession ?: return
+                viewModelScope.launch {
+                    repository.updateWebhookUrl(session.id, intent.url)
+                    _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึก Google Sheet URL แล้ว"))
+                }
+            }
+            SurveyDashboardContract.Intent.SyncToGoogleSheet -> syncToGoogleSheet()
+            SurveyDashboardContract.Intent.ExportExcelAndShare -> exportExcel()
             is SurveyDashboardContract.Intent.RecordHourlyGrid -> {
                 viewModelScope.launch {
                     repository.recordHourlyGrid(
@@ -127,6 +145,53 @@ class SurveyDashboardViewModel(
                         _effect.send(SurveyDashboardContract.Effect.StopSidebar)
                     }
                 }
+            }
+        }
+    }
+
+    private fun syncToGoogleSheet() {
+        val current = state.value
+        val session = current.activeSession ?: return
+        val url = session.sheetWebhookUrl
+        if (url.isNullOrBlank()) {
+            viewModelScope.launch {
+                _effect.send(SurveyDashboardContract.Effect.ShowToast("กรุณาวางลิงก์ Apps Script ก่อน Sync"))
+            }
+            return
+        }
+        viewModelScope.launch {
+            isSyncing.value = true
+            val result = syncClient.syncSessionToGoogleSheet(
+                webhookUrl = url,
+                session = session,
+                records = current.records,
+                events = current.events
+            )
+            isSyncing.value = false
+            result.onSuccess { count ->
+                repository.markAllSynced(session.id)
+                _effect.send(SurveyDashboardContract.Effect.ShowToast("Sync Google Sheet สำเร็จ ($count ช่อง)"))
+            }.onFailure { err ->
+                _effect.send(SurveyDashboardContract.Effect.ShowToast("Sync ไม่สำเร็จ: ${err.message}"))
+            }
+        }
+    }
+
+    private fun exportExcel() {
+        val current = state.value
+        val session = current.activeSession ?: return
+        viewModelScope.launch {
+            isSyncing.value = true
+            val result = excelExporter.exportPatchedExcel(
+                session = session,
+                records = current.records,
+                events = current.events
+            )
+            isSyncing.value = false
+            result.onSuccess { uri ->
+                _effect.send(SurveyDashboardContract.Effect.ShareExcelUri(uri.toString()))
+            }.onFailure { err ->
+                _effect.send(SurveyDashboardContract.Effect.ShowToast("ส่งออก Excel ไม่สำเร็จ: ${err.message}"))
             }
         }
     }

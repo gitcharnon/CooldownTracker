@@ -141,3 +141,12 @@ WHERE id = ?;
 
 deleteEventLog:
 DELETE FROM SurveyEventLog WHERE id = ?;
+
+updateSessionWebhookUrl:
+UPDATE SurveySession SET sheetWebhookUrl = ? WHERE id = ?;
+
+markSessionRecordsSynced:
+UPDATE SurveyRecord SET syncStatus = 'SYNCED' WHERE sessionId = ? AND isRecorded = 1;
+
+markSessionEventsSynced:
+UPDATE SurveyEventLog SET syncStatus = 'SYNCED' WHERE sessionId = ?;

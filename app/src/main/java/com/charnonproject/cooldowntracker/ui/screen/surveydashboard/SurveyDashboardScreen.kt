@@ -1,13 +1,5 @@
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
-/**
- * Project: CooldownTracker
- * File: SurveyDashboardScreen
- * * Description: [...]
- * * Created by lakec on 11/25/2026 at 3:28 PM
- * * Update Logs:
- */
-
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -84,6 +76,7 @@ fun SurveyDashboardScreen(
     var editingRecord by remember { mutableStateOf<SurveyRecordModel?>(null) }
     var showSpecialEventDialog by remember { mutableStateOf(false) }
     var showEndShiftConfirm by remember { mutableStateOf(false) }
+    var showWebhookDialog by remember { mutableStateOf(false) }
 
     // สำหรับเลือกไฟล์ .xlsx ระหว่างกะที่เปิดอยู่
     val attachTemplateLauncher = rememberLauncherForActivityResult(
@@ -108,6 +101,14 @@ fun SurveyDashboardScreen(
                 SurveyDashboardContract.Effect.StopSidebar -> OverlaySidebarService.stop(context)
                 is SurveyDashboardContract.Effect.ShowToast -> {
                     Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
+                }
+                is SurveyDashboardContract.Effect.ShareExcelUri -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        putExtra(Intent.EXTRA_STREAM, Uri.parse(effect.uriString))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)"))
                 }
             }
         }
@@ -159,6 +160,7 @@ fun SurveyDashboardScreen(
                 recordedCount = state.recordedCount,
                 ongoingEvents = state.ongoingEventsByType,
                 allEvents = state.events,
+                isSyncing = state.isSyncing,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -171,6 +173,9 @@ fun SurveyDashboardScreen(
                         )
                     )
                 },
+                onEditWebhook = { showWebhookDialog = true },
+                onSyncGoogleSheet = { viewModel.onIntent(SurveyDashboardContract.Intent.SyncToGoogleSheet) },
+                onExportExcel = { viewModel.onIntent(SurveyDashboardContract.Intent.ExportExcelAndShare) },
                 onRecordClick = { editingRecord = it },
                 onOvertime = { isHalfHour ->
                     viewModel.onIntent(SurveyDashboardContract.Intent.AppendOvertime(isHalfHour))
@@ -222,6 +227,31 @@ fun SurveyDashboardScreen(
         )
     }
 
+    if (showWebhookDialog) {
+        var urlInput by remember { mutableStateOf(state.activeSession?.sheetWebhookUrl.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showWebhookDialog = false },
+            title = { Text("ตั้งค่าลิงก์ Google Sheets (Apps Script)") },
+            text = {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("https://script.google.com/macros/s/.../exec") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.onIntent(SurveyDashboardContract.Intent.UpdateWebhookUrl(urlInput))
+                    showWebhookDialog = false
+                }) { Text("บันทึก") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWebhookDialog = false }) { Text("ยกเลิก") }
+            }
+        )
+    }
+
     if (showEndShiftConfirm) {
         AlertDialog(
             onDismissRequest = { showEndShiftConfirm = false },
@@ -248,7 +278,7 @@ fun SurveyDashboardScreen(
 @Composable
 private fun ShiftSetupView(
     modifier: Modifier = Modifier,
-    onStartShift: (SurveyDashboardContract.Intent.StartSession) -> Unit
+    onStartShift: (SurveyDashboardContract.Intent.StartSession) -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -520,8 +550,12 @@ private fun ActiveShiftView(
     recordedCount: Int,
     ongoingEvents: Map<SurveyEventType, SurveyEventLogModel>,
     allEvents: List<SurveyEventLogModel>,
+    isSyncing: Boolean,
     modifier: Modifier = Modifier,
     onPickTemplate: () -> Unit,
+    onEditWebhook: () -> Unit,
+    onSyncGoogleSheet: () -> Unit,
+    onExportExcel: () -> Unit,
     onRecordClick: (SurveyRecordModel) -> Unit,
     onOvertime: (isHalfHour: Boolean) -> Unit,
     onToggleEvent: (SurveyEventType) -> Unit,
@@ -545,12 +579,12 @@ private fun ActiveShiftView(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. การ์ดข้อมูลกะ + ไฟล์ .xlsx
+        // 1. การ์ดข้อมูลกะ + ไฟล์ .xlsx + ปุ่ม Sync / Export
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -603,6 +637,31 @@ private fun ActiveShiftView(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    // ปุ่ม Sync Google Sheet + ส่งออก Excel (.xlsx)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalButton(
+                            enabled = !isSyncing,
+                            onClick = {
+                                if (session.sheetWebhookUrl.isNullOrBlank()) onEditWebhook()
+                                else onSyncGoogleSheet()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (isSyncing) "กำลังส่ง..." else "Sync Sheet", fontSize = 12.sp)
+                        }
+                        Button(
+                            enabled = !isSyncing,
+                            onClick = onExportExcel,
+                            colors = ButtonDefaults.buttonColors(containerColor = SurveyTeal),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("ส่งออก Excel", fontSize = 12.sp)
+                        }
                     }
                 }
             }

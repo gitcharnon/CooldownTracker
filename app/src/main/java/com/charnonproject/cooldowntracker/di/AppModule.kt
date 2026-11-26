@@ -9,6 +9,8 @@ import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.CooldownTrackerDatabase
 import com.charnonproject.cooldowntracker.data.local.DatabaseAdapters
+import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
+import com.charnonproject.cooldowntracker.data.remote.SurveySheetSyncClient
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepositoryImpl
 import com.charnonproject.cooldowntracker.data.repository.TimerRepositoryImpl
@@ -107,6 +109,14 @@ val appModule = module {
     }
     viewModel { EditTimerViewModel(repository = get()) }
     viewModel { SettingsViewModel(settingsPreferences = get(), repository = get()) }
-    viewModel { SurveyDashboardViewModel(repository = get(), settingsPreferences = get()) }
-
+    single { SurveySheetSyncClient() }
+    single { SurveyExcelExporter(context = androidContext(), syncClient = get()) }
+    viewModel {
+        SurveyDashboardViewModel(
+            repository = get(),
+            settingsPreferences = get(),
+            syncClient = get(),
+            excelExporter = get()
+        )
+    }
 }

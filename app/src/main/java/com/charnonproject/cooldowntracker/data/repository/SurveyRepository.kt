@@ -54,6 +54,8 @@ interface SurveyRepository {
     suspend fun toggleRealtimeEvent(sessionId: Long, dayNumber: Int, eventType: SurveyEventType): QueryResult<Long>
     suspend fun addSpecialEvent(sessionId: Long, dayNumber: Int, note: String)
     suspend fun endActiveSession(): QueryResult<Long>
+    suspend fun updateWebhookUrl(sessionId: Long, url: String?): QueryResult<Long>
+    suspend fun markAllSynced(sessionId: Long)
 }
 
 class SurveyRepositoryImpl(
@@ -295,4 +297,15 @@ class SurveyRepositoryImpl(
         targetCell = targetCell,
         syncStatus = runCatching { SurveySyncStatus.valueOf(syncStatus) }.getOrDefault(SurveySyncStatus.PENDING)
     )
+    override suspend fun updateWebhookUrl(sessionId: Long, url: String?) =
+        withContext(Dispatchers.IO) {
+            queries.updateSessionWebhookUrl(url?.trim()?.ifBlank { null }, sessionId)
+        }
+
+    override suspend fun markAllSynced(sessionId: Long) = withContext(Dispatchers.IO) {
+        queries.transaction {
+            queries.markSessionRecordsSynced(sessionId)
+            queries.markSessionEventsSynced(sessionId)
+        }
+    }
 }
