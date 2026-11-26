@@ -16,6 +16,8 @@ timber = "5.0.1"
 kotlinxSerialization = "1.13.0"
 kotlinxCollectionsImmutable = "0.5.2"
 coroutines = "1.11.0"
+mlkitTextRecognition = "16.0.1"
+
 
 [libraries]
 # --- Android Core & Lifecycle ---
@@ -35,6 +37,9 @@ kotlinx-collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collec
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+
+#On-device OCR (Offline Bundled)
+mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTextRecognition" }
 
 # SQLDelight (v2.3.2)
 sqldelight-android-driver = { module = "app.cash.sqldelight:android-driver", version.ref = "sqldelight" }

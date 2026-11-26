@@ -38,9 +38,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
+import com.charnonproject.cooldowntracker.domain.SurveyOcrProcessor
 import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.ShiftPreset
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
@@ -52,7 +54,10 @@ import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,6 +77,7 @@ fun SurveyDashboardScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val ocrProcessor: SurveyOcrProcessor = koinInject()
 
     var editingRecord by remember { mutableStateOf<SurveyRecordModel?>(null) }
     var showSpecialEventDialog by remember { mutableStateOf(false) }
@@ -192,12 +198,13 @@ fun SurveyDashboardScreen(
         }
     }
 
-    // Dialog กรอกยอดกริด 3+3 ช่อง (คนผ่าน 3 ช่อง + รถผ่าน 3 ช่อง + หมายเหตุ)
+    // Dialog กรอกยอดกริด 3+3 ช่อง + OCR กล้อง/แกลเลอรี
     val activeRole = state.activeSession?.defaultRole ?: SurveyRole.ROLE_12H
     editingRecord?.let { record ->
         HourlyGridEntryDialog(
             record = record,
             defaultRole = activeRole,
+            ocrProcessor = ocrProcessor,
             onDismiss = { editingRecord = null },
             onSave = { p1, p2, p3, v1, v2, v3, remark ->
                 viewModel.onIntent(
@@ -401,7 +408,6 @@ private fun ShiftSetupView(
                     )
                 }
 
-                // วันที่ในชีต + ช่องประจำตัว
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -733,7 +739,6 @@ private fun ActiveShiftView(
                         )
                     }
 
-                    // ปุ่มต่อเวลา / ทำแทน (+30 นาที / +1 ชม.)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -901,9 +906,13 @@ private fun ActiveShiftView(
 private fun HourlyGridEntryDialog(
     record: SurveyRecordModel,
     defaultRole: SurveyRole,
+    ocrProcessor: SurveyOcrProcessor,
     onDismiss: () -> Unit,
     onSave: (Int?, Int?, Int?, Int?, Int?, Int?, String?) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var p1 by remember { mutableStateOf(record.peopleCol1?.toString().orEmpty()) }
     var p2 by remember { mutableStateOf(record.peopleCol2?.toString().orEmpty()) }
     var p3 by remember { mutableStateOf(record.peopleCol3?.toString().orEmpty()) }
@@ -911,6 +920,59 @@ private fun HourlyGridEntryDialog(
     var v2 by remember { mutableStateOf(record.vehicleCol2?.toString().orEmpty()) }
     var v3 by remember { mutableStateOf(record.vehicleCol3?.toString().orEmpty()) }
     var remark by remember { mutableStateOf(record.remark.orEmpty()) }
+
+    // ช่องปลายทางที่จะให้ OCR หยอดตัวเลขลงไป (ค่าเริ่มต้นคือช่องประจำตัวของกะ)
+    var ocrTargetCol by remember { mutableStateOf(defaultRole.columnIndex) }
+    var isScanning by remember { mutableStateOf(false) }
+    var ocrStatusText by remember { mutableStateOf<String?>(null) }
+    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun applyOcrUri(uri: Uri) {
+        scope.launch {
+            isScanning = true
+            ocrStatusText = "กำลังอ่านตัวเลขจากภาพ..."
+            val result = ocrProcessor.extractFromUri(uri)
+            isScanning = false
+            result.onSuccess { res ->
+                if (!res.hasAnyValue) {
+                    ocrStatusText = "ไม่พบตัวเลข 5 หลักในภาพ ลองถ่ายให้ชัดขึ้นหรือกรอกเอง"
+                } else {
+                    when (ocrTargetCol) {
+                        1 -> {
+                            res.peopleCount?.let { p1 = it.toString() }
+                            res.vehicleCount?.let { v1 = it.toString() }
+                        }
+                        2 -> {
+                            res.peopleCount?.let { p2 = it.toString() }
+                            res.vehicleCount?.let { v2 = it.toString() }
+                        }
+                        3 -> {
+                            res.peopleCount?.let { p3 = it.toString() }
+                            res.vehicleCount?.let { v3 = it.toString() }
+                        }
+                    }
+                    ocrStatusText = "✓ อ่านลงช่อง $ocrTargetCol แล้ว: คน=${res.peopleCount ?: "-"} · รถ=${res.vehicleCount ?: "-"} (ตรวจก่อนบันทึก)"
+                }
+            }.onFailure { err ->
+                ocrStatusText = "อ่านภาพไม่สำเร็จ: ${err.message}"
+            }
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingPhotoUri
+        if (success && uri != null) {
+            applyOcrUri(uri)
+        }
+    }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) applyOcrUri(uri)
+    }
 
     val quickRemarks = listOf("เข้าห้องน้ำ", "ฝนตก", "ตลาดนัด", "ทำถนน")
     val cells = remember(record) {
@@ -938,18 +1000,85 @@ private fun HourlyGridEntryDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
+                // แถบ OCR: เลือกช่องปลายทาง + ปุ่มถ่ายรูป / เลือกรูป
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, SurveyTeal.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("OCR ลง:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            listOf(1, 2, 3).forEach { col ->
+                                FilterChip(
+                                    selected = ocrTargetCol == col,
+                                    onClick = { ocrTargetCol = col },
+                                    label = { Text("ช่อง $col", fontSize = 11.sp) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilledTonalButton(
+                                enabled = !isScanning,
+                                onClick = {
+                                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                    val photoFile = File(dir, "ocr_capture_${System.currentTimeMillis()}.jpg")
+                                    val uri = FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        photoFile
+                                    )
+                                    pendingPhotoUri = uri
+                                    takePictureLauncher.launch(uri)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("📷 ถ่ายส่องเลข", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                enabled = !isScanning,
+                                onClick = { pickImageLauncher.launch("image/*") },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("🖼️ เลือกรูป", fontSize = 12.sp)
+                            }
+                        }
+
+                        ocrStatusText?.let { status ->
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (status.startsWith("✓")) SurveyTeal else SurveyAmber
+                            )
+                        }
+                    }
+                }
+
                 Text("คนผ่าน (${cells.peopleCol1Cell}–${cells.peopleCol3Cell})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GridNumberField(p1, { p1 = it }, "ช่อง 1", defaultRole.columnIndex == 1, Modifier.weight(1f))
-                    GridNumberField(p2, { p2 = it }, "ช่อง 2", defaultRole.columnIndex == 2, Modifier.weight(1f))
-                    GridNumberField(p3, { p3 = it }, "ช่อง 3", defaultRole.columnIndex == 3, Modifier.weight(1f))
+                    GridNumberField(p1, { p1 = it }, "ช่อง 1", ocrTargetCol == 1, Modifier.weight(1f))
+                    GridNumberField(p2, { p2 = it }, "ช่อง 2", ocrTargetCol == 2, Modifier.weight(1f))
+                    GridNumberField(p3, { p3 = it }, "ช่อง 3", ocrTargetCol == 3, Modifier.weight(1f))
                 }
 
                 Text("รถผ่าน (${cells.vehicleCol1Cell}–${cells.vehicleCol3Cell})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GridNumberField(v1, { v1 = it }, "ช่อง 1", defaultRole.columnIndex == 1, Modifier.weight(1f))
-                    GridNumberField(v2, { v2 = it }, "ช่อง 2", defaultRole.columnIndex == 2, Modifier.weight(1f))
-                    GridNumberField(v3, { v3 = it }, "ช่อง 3", defaultRole.columnIndex == 3, Modifier.weight(1f))
+                    GridNumberField(v1, { v1 = it }, "ช่อง 1", ocrTargetCol == 1, Modifier.weight(1f))
+                    GridNumberField(v2, { v2 = it }, "ช่อง 2", ocrTargetCol == 2, Modifier.weight(1f))
+                    GridNumberField(v3, { v3 = it }, "ช่อง 3", ocrTargetCol == 3, Modifier.weight(1f))
                 }
 
                 OutlinedTextField(

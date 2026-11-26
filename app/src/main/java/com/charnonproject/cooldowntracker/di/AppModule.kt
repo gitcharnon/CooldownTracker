@@ -14,6 +14,7 @@ import com.charnonproject.cooldowntracker.data.remote.SurveySheetSyncClient
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepositoryImpl
 import com.charnonproject.cooldowntracker.data.repository.TimerRepositoryImpl
+import com.charnonproject.cooldowntracker.domain.SurveyOcrProcessor
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
@@ -82,6 +83,8 @@ val appModule = module {
 
     // 5. Core Alarm Scheduler
     single<AlarmScheduler> { AndroidAlarmScheduler(androidContext()) }
+
+    single { SurveyOcrProcessor(context = androidContext()) }
 
     // 6. Use Cases (สมองกล)
     factory { StartTimerUseCase(repository = get(), alarmScheduler = get()) }

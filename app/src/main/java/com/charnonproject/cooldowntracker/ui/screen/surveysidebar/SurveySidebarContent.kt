@@ -1,13 +1,5 @@
 package com.charnonproject.cooldowntracker.ui.screen.surveysidebar
 
-/**
- * Project: CooldownTracker
- * File: SurveySidebarContent
- * * Description: [...]
- * * Created by lakec on 11/25/2026 at 3:37 PM
- * * Update Logs:
- */
-
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,7 +32,10 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
+import com.charnonproject.cooldowntracker.ui.screen.ocr.ScreenCaptureActivity
+import com.charnonproject.cooldowntracker.ui.screen.ocr.ScreenCaptureBus
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -151,7 +147,7 @@ fun SurveySidebarContent(
         tonalElevation = 8.dp,
         modifier = Modifier
             .width(304.dp)
-            .heightIn(max = 500.dp)
+            .heightIn(max = 520.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             // Header
@@ -370,7 +366,6 @@ fun SurveySidebarContent(
                                         }
                                     }
                                     if (rowItems.size == 1) {
-                                        // วางปุ่มเหตุการณ์พิเศษคู่กับปุ่มที่ 5 ให้เต็มแถวพอดี
                                         Surface(
                                             onClick = { isSpecialNoteMode = true },
                                             shape = RoundedCornerShape(8.dp),
@@ -408,6 +403,7 @@ private fun SidebarQuickGridForm(
     onCancel: () -> Unit,
     onSave: (Int?, Int?, Int?, Int?, Int?, Int?, String?) -> Unit
 ) {
+    val context = LocalContext.current
     var p1 by remember { mutableStateOf(record.peopleCol1?.toString().orEmpty()) }
     var p2 by remember { mutableStateOf(record.peopleCol2?.toString().orEmpty()) }
     var p3 by remember { mutableStateOf(record.peopleCol3?.toString().orEmpty()) }
@@ -415,6 +411,35 @@ private fun SidebarQuickGridForm(
     var v2 by remember { mutableStateOf(record.vehicleCol2?.toString().orEmpty()) }
     var v3 by remember { mutableStateOf(record.vehicleCol3?.toString().orEmpty()) }
     var remark by remember { mutableStateOf(record.remark.orEmpty()) }
+    var ocrMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        ScreenCaptureBus.results.collectLatest { result ->
+            result.onSuccess { res ->
+                if (res.hasAnyValue) {
+                    when (defaultRole.columnIndex) {
+                        1 -> {
+                            res.peopleCount?.let { p1 = it.toString() }
+                            res.vehicleCount?.let { v1 = it.toString() }
+                        }
+                        2 -> {
+                            res.peopleCount?.let { p2 = it.toString() }
+                            res.vehicleCount?.let { v2 = it.toString() }
+                        }
+                        3 -> {
+                            res.peopleCount?.let { p3 = it.toString() }
+                            res.vehicleCount?.let { v3 = it.toString() }
+                        }
+                    }
+                    ocrMsg = "✓ อ่านได้: คน ${res.peopleCount ?: "-"} · รถ ${res.vehicleCount ?: "-"}"
+                } else {
+                    ocrMsg = "ไม่พบเลข 5 หลัก ลองกรอกเอง"
+                }
+            }.onFailure { err ->
+                ocrMsg = err.message ?: "แคปจอไม่สำเร็จ"
+            }
+        }
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -426,6 +451,25 @@ private fun SidebarQuickGridForm(
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold
         )
+
+        FilledTonalButton(
+            onClick = {
+                ocrMsg = "กำลังแคปหน้าจอ..."
+                ScreenCaptureActivity.launch(context)
+            },
+            contentPadding = PaddingValues(vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("📸 แคปจออ่านเลข (แท็บเล็ต)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+
+        ocrMsg?.let { msg ->
+            Text(
+                text = msg,
+                color = if (msg.startsWith("✓")) HudNeon else HudAmber,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
 
         Text("คนผ่าน (ช่อง 1 / 2 / 3)", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
