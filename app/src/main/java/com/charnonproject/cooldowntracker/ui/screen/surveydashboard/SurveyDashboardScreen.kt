@@ -23,14 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +42,6 @@ import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
 import com.charnonproject.cooldowntracker.domain.SurveyOcrProcessor
 import com.charnonproject.cooldowntracker.domain.model.AppMode
-import com.charnonproject.cooldowntracker.domain.model.ShiftPreset
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
@@ -52,6 +49,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
+import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -64,10 +62,6 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
 
-private val SurveyTeal = Color(0xFF14B8A6)
-private val SurveyAmber = Color(0xFFF59E0B)
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SurveyDashboardScreen(
     onModeChange: (AppMode) -> Unit,
@@ -82,20 +76,38 @@ fun SurveyDashboardScreen(
     var editingRecord by remember { mutableStateOf<SurveyRecordModel?>(null) }
     var showSpecialEventDialog by remember { mutableStateOf(false) }
     var showEndShiftConfirm by remember { mutableStateOf(false) }
-    var showWebhookDialog by remember { mutableStateOf(false) }
+    var pendingConfirmEndUri by remember { mutableStateOf<String?>(null) }
+    var showPostShareEndDialog by remember { mutableStateOf(false) }
 
-    // สำหรับเลือกไฟล์ .xlsx ระหว่างกะที่เปิดอยู่
+    val shareForEndLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // พอกลับมาจากหน้าแชร์ LINE ค่อยถามยืนยันว่าส่งเรียบร้อยแล้วใช่ไหม
+        if (pendingConfirmEndUri != null) {
+            showPostShareEndDialog = true
+        }
+    }
+
+    // สำหรับเลือกไฟล์ .xlsx ระหว่างผลัดที่เปิดอยู่
     val attachTemplateLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
+            val fileName = resolveDisplayName(context, uri)
+            if (!fileName.endsWith(".xlsx", ignoreCase = true)) {
+                Toast.makeText(
+                    context,
+                    "ไม่รองรับไฟล์นี้ กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@rememberLauncherForActivityResult
+            }
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
-            val fileName = resolveDisplayName(context, uri)
             viewModel.onIntent(SurveyDashboardContract.Intent.AttachTemplateFile(uri.toString(), fileName))
         }
     }
@@ -107,6 +119,33 @@ fun SurveyDashboardScreen(
                 SurveyDashboardContract.Effect.StopSidebar -> OverlaySidebarService.stop(context)
                 is SurveyDashboardContract.Effect.ShowToast -> {
                     Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
+                }
+                is SurveyDashboardContract.Effect.OpenExcelUri -> {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(
+                            Uri.parse(effect.uriString),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        )
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(viewIntent, "เปิดดูไฟล์ด้วย..."))
+                    }.onFailure {
+                        Toast.makeText(
+                            context,
+                            "ไม่พบแอปเปิดไฟล์ Excel / Google Sheets ในเครื่อง",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                is SurveyDashboardContract.Effect.ShareExcelThenConfirmEnd -> {
+                    pendingConfirmEndUri = effect.uriString
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        putExtra(Intent.EXTRA_STREAM, Uri.parse(effect.uriString))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    shareForEndLauncher.launch(Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)"))
                 }
                 is SurveyDashboardContract.Effect.ShareExcelUri -> {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -152,7 +191,7 @@ fun SurveyDashboardScreen(
     ) { innerPadding ->
         val session = state.activeSession
         if (session == null && !state.isLoading) {
-            ShiftSetupView(
+            SurveySetupWizard(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -166,7 +205,7 @@ fun SurveyDashboardScreen(
                 recordedCount = state.recordedCount,
                 ongoingEvents = state.ongoingEventsByType,
                 allEvents = state.events,
-                isSyncing = state.isSyncing,
+                isExporting = state.isExporting,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -174,13 +213,11 @@ fun SurveyDashboardScreen(
                     attachTemplateLauncher.launch(
                         arrayOf(
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "application/vnd.ms-excel",
-                            "*/*"
+                            "application/vnd.ms-excel"
                         )
                     )
                 },
-                onEditWebhook = { showWebhookDialog = true },
-                onSyncGoogleSheet = { viewModel.onIntent(SurveyDashboardContract.Intent.SyncToGoogleSheet) },
+                onOpenExcel = { viewModel.onIntent(SurveyDashboardContract.Intent.OpenExcelInExternalApp) },
                 onExportExcel = { viewModel.onIntent(SurveyDashboardContract.Intent.ExportExcelAndShare) },
                 onRecordClick = { editingRecord = it },
                 onOvertime = { isHalfHour ->
@@ -193,12 +230,19 @@ fun SurveyDashboardScreen(
                         showSpecialEventDialog = true
                     }
                 },
-                onEndShiftClick = { showEndShiftConfirm = true }
+                onEndShiftClick = { showEndShiftConfirm = true },
+                onEndAndExportClick = {
+                    if (!session.templateFileUri.isNullOrBlank()) {
+                        viewModel.onIntent(SurveyDashboardContract.Intent.ExportAndEndSession)
+                    } else {
+                        showEndShiftConfirm = true
+                    }
+                }
             )
         }
     }
 
-    // Dialog กรอกยอดกริด 3+3 ช่อง + OCR กล้อง/แกลเลอรี
+    // Dialog กรอกยอด + OCR กล้อง/แกลเลอรี
     val activeRole = state.activeSession?.defaultRole ?: SurveyRole.ROLE_12H
     editingRecord?.let { record ->
         HourlyGridEntryDialog(
@@ -234,317 +278,106 @@ fun SurveyDashboardScreen(
         )
     }
 
-    if (showWebhookDialog) {
-        var urlInput by remember { mutableStateOf(state.activeSession?.sheetWebhookUrl.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { showWebhookDialog = false },
-            title = { Text("ตั้งค่าลิงก์ Google Sheets (Apps Script)") },
-            text = {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("https://script.google.com/macros/s/.../exec") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.onIntent(SurveyDashboardContract.Intent.UpdateWebhookUrl(urlInput))
-                    showWebhookDialog = false
-                }) { Text("บันทึก") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showWebhookDialog = false }) { Text("ยกเลิก") }
-            }
-        )
-    }
-
     if (showEndShiftConfirm) {
+        val hasTemplate = !state.activeSession?.templateFileUri.isNullOrBlank()
         AlertDialog(
             onDismissRequest = { showEndShiftConfirm = false },
-            title = { Text("ยืนยันการจบกะ") },
-            text = { Text("ต้องการจบกะงานนี้ใช่ไหม? ข้อมูลที่บันทึกไว้ทั้งหมดจะยังคงเก็บอยู่ในฐานข้อมูลเครื่อง") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.onIntent(SurveyDashboardContract.Intent.EndSession)
-                        showEndShiftConfirm = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("จบกะ")
+            title = { Text("ยืนยันการจบงาน", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (hasTemplate) {
+                            "ต้องการบันทึกยอดทั้งหมดลงไฟล์ .xlsx แล้วส่งต่อให้ผลัดถัดไปเลยไหม?"
+                        } else {
+                            "ยังไม่ได้ผูกไฟล์ .xlsx ต้นฉบับ ต้องการจบงานเลยไหม? (ข้อมูลยังคงเก็บอยู่ในเครื่อง)"
+                        }
+                    )
+
+                    if (hasTemplate) {
+                        Button(
+                            enabled = !state.isExporting,
+                            onClick = {
+                                showEndShiftConfirm = false
+                                viewModel.onIntent(SurveyDashboardContract.Intent.ExportAndEndSession)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("บันทึก & ส่งต่อไฟล์ (.xlsx)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showEndShiftConfirm = false
+                            viewModel.onIntent(SurveyDashboardContract.Intent.EndSession)
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("จบงานเลย (ไม่ส่งไฟล์)")
+                    }
                 }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showEndShiftConfirm = false }) { Text("ยกเลิก") }
             }
         )
     }
-}
 
-@Composable
-private fun ShiftSetupView(
-    modifier: Modifier = Modifier,
-    onStartShift: (SurveyDashboardContract.Intent.StartSession) -> Unit,
-) {
-    val context = LocalContext.current
-
-    var siteCode by remember { mutableStateOf("ONBG-26-142-0768") }
-    var siteName by remember { mutableStateOf("สามแยกหมู่บ้าน AP") }
-    var workerName by remember { mutableStateOf("") }
-    var deviceCode by remember { mutableStateOf("@9-9") }
-    var dayNumber by remember { mutableStateOf(1) }
-    var defaultRole by remember { mutableStateOf(SurveyRole.ROLE_12H) }
-
-    var selectedPreset by remember { mutableStateOf<ShiftPreset?>(ShiftPreset.EVENING_12H) }
-    var startHour by remember { mutableStateOf("18") }
-    var startMinute by remember { mutableStateOf("30") }
-    var durationHours by remember { mutableStateOf("12") }
-    var minuteOffset by remember { mutableStateOf("30") }
-    var lateRemark by remember { mutableStateOf("") }
-
-    var templateUri by remember { mutableStateOf<String?>(null) }
-    var templateFileName by remember { mutableStateOf<String?>(null) }
-
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            }
-            templateUri = uri.toString()
-            templateFileName = resolveDisplayName(context, uri)
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text("ตั้งค่ากะงานใหม่", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-
-        // 1. เลือกไฟล์รายงาน .xlsx จากเครื่อง / LINE
-        Surface(
-            onClick = {
-                filePicker.launch(
-                    arrayOf(
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        "application/vnd.ms-excel",
-                        "*/*"
-                    )
-                )
-            },
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, SurveyTeal.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(14.dp)
-            ) {
-                Icon(Icons.Default.AttachFile, contentDescription = null, tint = SurveyTeal)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = templateFileName ?: "เลือกไฟล์รายงาน (.xlsx) จากเครื่อง / LINE",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (templateFileName != null) "แตะเพื่อเปลี่ยนไฟล์" else "ไม่บังคับ · ผูกไฟล์ทีหลังได้",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // 2. ข้อมูลโปรไฟล์ & ไซต์งาน
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("ข้อมูลผู้ปฏิบัติงาน & ไซต์", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = workerName,
-                        onValueChange = { workerName = it },
-                        label = { Text("ชื่อ-นามสกุล (ตอกบัตร)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.5f)
-                    )
-                    OutlinedTextField(
-                        value = deviceCode,
-                        onValueChange = { deviceCode = it },
-                        label = { Text("รหัสเครื่อง") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = siteCode,
-                        onValueChange = { siteCode = it },
-                        label = { Text("รหัสจับตัวเลข") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = siteName,
-                        onValueChange = { siteName = it },
-                        label = { Text("ชื่อไซต์") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("วันที่:", style = MaterialTheme.typography.labelMedium)
-                    FilterChip(
-                        selected = dayNumber == 1,
-                        onClick = { dayNumber = 1 },
-                        label = { Text("วันที่ 1") }
-                    )
-                    FilterChip(
-                        selected = dayNumber == 2,
-                        onClick = { dayNumber = 2 },
-                        label = { Text("วันที่ 2") }
-                    )
-                }
-
-                Text("ช่องประจำตัว (สำหรับไฮไลต์ในกริด 3+3)", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(SurveyRole.entries) { role ->
-                        FilterChip(
-                            selected = defaultRole == role,
-                            onClick = { defaultRole = role },
-                            label = { Text(role.displayName) }
-                        )
+    if (showPostShareEndDialog) {
+        AlertDialog(
+            onDismissRequest = { showPostShareEndDialog = false },
+            title = { Text("ส่งไฟล์เรียบร้อยแล้วใช่ไหม?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("หากส่งไฟล์เข้า LINE เรียบร้อยแล้ว กด \"ยืนยันจบงาน\" เพื่อกลับหน้าเริ่มต้นได้เลย")
+                    Button(
+                        onClick = {
+                            showPostShareEndDialog = false
+                            pendingConfirmEndUri = null
+                            viewModel.onIntent(SurveyDashboardContract.Intent.EndSession)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ยืนยันจบงาน", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showPostShareEndDialog = false
+                            pendingConfirmEndUri?.let { uriStr ->
+                                val retryIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    putExtra(Intent.EXTRA_STREAM, Uri.parse(uriStr))
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                shareForEndLauncher.launch(
+                                    Intent.createChooser(retryIntent, "ส่งต่อไฟล์รายงาน (.xlsx)")
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ส่งไฟล์อีกครั้ง")
                     }
                 }
-            }
-        }
-
-        // 3. ช่วงเวลากะ (Preset 1-Tap + Custom)
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("เวลากะทำงาน (Preset หรือกำหนดเอง)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(ShiftPreset.entries) { preset ->
-                        FilterChip(
-                            selected = selectedPreset == preset,
-                            onClick = {
-                                selectedPreset = preset
-                                startHour = preset.startHour.toString().padStart(2, '0')
-                                startMinute = preset.startMinute.toString().padStart(2, '0')
-                                durationHours = preset.durationHours.toString()
-                            },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = startHour,
-                        onValueChange = {
-                            selectedPreset = null
-                            startHour = it.filter(Char::isDigit).take(2)
-                        },
-                        label = { Text("เริ่ม(ชม.)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = startMinute,
-                        onValueChange = {
-                            selectedPreset = null
-                            startMinute = it.filter(Char::isDigit).take(2)
-                        },
-                        label = { Text("นาที") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = durationHours,
-                        onValueChange = {
-                            selectedPreset = null
-                            durationHours = it.filter(Char::isDigit).take(2)
-                        },
-                        label = { Text("จำนวน ชม.") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = minuteOffset,
-                        onValueChange = { minuteOffset = it.filter(Char::isDigit).take(2) },
-                        label = { Text("ลงนาทีที่") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                OutlinedTextField(
-                    value = lateRemark,
-                    onValueChange = { lateRemark = it },
-                    label = { Text("หมายเหตุเริ่มกะ (เช่น มาสาย 15 นาที — ไม่บังคับ)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Button(
-            onClick = {
-                onStartShift(
-                    SurveyDashboardContract.Intent.StartSession(
-                        siteCode = siteCode,
-                        siteName = siteName,
-                        workerName = workerName,
-                        deviceCode = deviceCode,
-                        dayNumber = dayNumber,
-                        defaultRole = defaultRole,
-                        startHour = (startHour.toIntOrNull() ?: 18).coerceIn(0, 23),
-                        startMinute = (startMinute.toIntOrNull() ?: 30).coerceIn(0, 59),
-                        durationHours = (durationHours.toIntOrNull() ?: 8).coerceIn(1, 24),
-                        minuteOffset = (minuteOffset.toIntOrNull() ?: 30).coerceIn(0, 59),
-                        lateRemark = lateRemark,
-                        templateFileUri = templateUri,
-                        templateFileName = templateFileName
-                    )
-                )
             },
-            colors = ButtonDefaults.buttonColors(containerColor = SurveyTeal),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("เริ่มกะ & ตอกบัตร", fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(16.dp))
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = {
+                    showPostShareEndDialog = false
+                    pendingConfirmEndUri = null
+                }) { Text("อยู่หน้านี้ต่อ") }
+            }
+        )
     }
 }
 
@@ -556,16 +389,16 @@ private fun ActiveShiftView(
     recordedCount: Int,
     ongoingEvents: Map<SurveyEventType, SurveyEventLogModel>,
     allEvents: List<SurveyEventLogModel>,
-    isSyncing: Boolean,
+    isExporting: Boolean,
     modifier: Modifier = Modifier,
     onPickTemplate: () -> Unit,
-    onEditWebhook: () -> Unit,
-    onSyncGoogleSheet: () -> Unit,
+    onOpenExcel: () -> Unit,
     onExportExcel: () -> Unit,
     onRecordClick: (SurveyRecordModel) -> Unit,
     onOvertime: (isHalfHour: Boolean) -> Unit,
     onToggleEvent: (SurveyEventType) -> Unit,
-    onEndShiftClick: () -> Unit
+    onEndShiftClick: () -> Unit,
+    onEndAndExportClick: () -> Unit
 ) {
     val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -585,7 +418,7 @@ private fun ActiveShiftView(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. การ์ดข้อมูลกะ + ไฟล์ .xlsx + ปุ่ม Sync / Export
+        // 1. การ์ดข้อมูลผลัด + ไฟล์ .xlsx + ปุ่มเปิดดูไฟล์ / ส่งต่อไฟล์
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -606,9 +439,9 @@ private fun ActiveShiftView(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "ตอกบัตร: $stampText",
+                                text = "ผู้ปฏิบัติงาน: $stampText",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SurveyTeal,
+                                color = CyberColors.Teal,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -616,7 +449,7 @@ private fun ActiveShiftView(
                             onClick = onEndShiftClick,
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Text("จบกะ")
+                            Text("จบงาน")
                         }
                     }
 
@@ -632,7 +465,7 @@ private fun ActiveShiftView(
                         Icon(
                             Icons.Default.AttachFile,
                             contentDescription = null,
-                            tint = SurveyTeal,
+                            tint = CyberColors.Teal,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -645,40 +478,37 @@ private fun ActiveShiftView(
                         )
                     }
 
-                    // ปุ่ม Sync Google Sheet + ส่งออก Excel (.xlsx)
+                    // ปุ่มเปิดดูไฟล์ใน Sheets/Excel + ปุ่มส่งต่อไฟล์ (LINE)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         FilledTonalButton(
-                            enabled = !isSyncing,
-                            onClick = {
-                                if (session.sheetWebhookUrl.isNullOrBlank()) onEditWebhook()
-                                else onSyncGoogleSheet()
-                            },
+                            enabled = !isExporting,
+                            onClick = onOpenExcel,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (isSyncing) "กำลังส่ง..." else "Sync Sheet", fontSize = 12.sp)
+                            Text(if (isExporting) "กำลังเตรียม..." else "เปิดดูไฟล์", fontSize = 12.sp)
                         }
                         Button(
-                            enabled = !isSyncing,
+                            enabled = !isExporting,
                             onClick = onExportExcel,
-                            colors = ButtonDefaults.buttonColors(containerColor = SurveyTeal),
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("ส่งออก Excel", fontSize = 12.sp)
+                            Text("ส่งต่อไฟล์", fontSize = 12.sp)
                         }
                     }
                 }
             }
         }
 
-        // 2. การ์ดนับถอยหลังรอบถัดไป + ปุ่มลงยอด & ปุ่มต่อเวลา
+        // 2. การ์ดนับถอยหลังรอบถัดไป + ปุ่มลงยอด (และปุ่มต่อเวลา/จบงานเมื่อลงครบทุกชั่วโมง)
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.5.dp, SurveyTeal.copy(alpha = 0.65f)),
+                border = BorderStroke(1.5.dp, CyberColors.Teal.copy(alpha = 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -698,7 +528,7 @@ private fun ActiveShiftView(
                                 Text(
                                     text = "รอบถัดไป · วันที่ ${nextPending.dayNumber} ${nextPending.shiftType.displayName} ชม.${nextPending.hourIndex}",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (isDue) SurveyAmber else SurveyTeal,
+                                    color = if (isDue) CyberColors.Amber else CyberColors.Teal,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
@@ -714,46 +544,52 @@ private fun ActiveShiftView(
                                     fontFamily = FontFamily.Monospace
                                 ),
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (isDue) SurveyAmber else SurveyTeal
+                                color = if (isDue) CyberColors.Amber else CyberColors.Teal
                             )
                         }
 
                         Button(
                             onClick = { onRecordClick(nextPending) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDue) SurveyAmber else SurveyTeal
+                                containerColor = if (isDue) CyberColors.Amber else CyberColors.Teal
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("ลงยอดรอบนี้ (กริด 3+3 ช่อง)", fontWeight = FontWeight.Bold)
+                            Text("ลงยอดรอบนี้", fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Text(
-                            text = "ลงยอดครบทุกชั่วโมงในกะแล้ว ($recordedCount/${records.size})",
+                            text = "ลงยอดครบทุกชั่วโมงในผลัดแล้ว ($recordedCount/${records.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = SurveyTeal
+                            color = CyberColors.Teal
                         )
-                    }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = { onOvertime(true) },
-                            modifier = Modifier.weight(1f)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("+30 นาที (ทำแทน)", fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = { onOvertime(false) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("+1 ชม. (ต่อเวลา)", fontSize = 12.sp)
+                            OutlinedButton(
+                                onClick = { onOvertime(true) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("+30 นาที (ต่อเวลา)", fontSize = 12.sp)
+                            }
+                            Button(
+                                enabled = !isExporting,
+                                onClick = onEndAndExportClick,
+                                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (isExporting) "กำลังเตรียม..." else "จบงาน/ส่งไฟล์",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -787,8 +623,8 @@ private fun ActiveShiftView(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SurveyAmber.copy(alpha = 0.25f),
-                                selectedLabelColor = SurveyAmber
+                                selectedContainerColor = CyberColors.Amber.copy(alpha = 0.25f),
+                                selectedLabelColor = CyberColors.Amber
                             )
                         )
                     }
@@ -817,10 +653,10 @@ private fun ActiveShiftView(
             }
         }
 
-        // 4. รายการรอบทั้งหมดในกะ (แตะเพื่อลงยอด/แก้ไข)
+        // 4. รายการรอบทั้งหมดในผลัด (แตะเพื่อลงยอด/แก้ไข)
         item {
             Text(
-                text = "ตารางยอดในกะนี้ (แตะเพื่อลงยอดหรือแก้ไข)",
+                text = "ตารางยอดในผลัดนี้ (แตะเพื่อลงยอดหรือแก้ไข)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 4.dp)
@@ -834,6 +670,10 @@ private fun ActiveShiftView(
             val vehicleSummary = listOf(record.vehicleCol1, record.vehicleCol2, record.vehicleCol3)
                 .map { it?.toString() ?: "-" }
                 .joinToString(" / ")
+            val hasAnyValue = listOf(
+                record.peopleCol1, record.peopleCol2, record.peopleCol3,
+                record.vehicleCol1, record.vehicleCol2, record.vehicleCol3
+            ).any { it != null }
 
             Surface(
                 onClick = { onRecordClick(record) },
@@ -841,10 +681,10 @@ private fun ActiveShiftView(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (record.isRecorded) {
-                        SurveyTeal.copy(alpha = 0.5f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                    color = when {
+                        record.isRecorded -> CyberColors.Teal.copy(alpha = 0.5f)
+                        hasAnyValue -> CyberColors.Amber.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.outlineVariant
                     }
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -857,22 +697,35 @@ private fun ActiveShiftView(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (record.isRecorded) SurveyTeal else MaterialTheme.colorScheme.outlineVariant)
+                            .background(
+                                when {
+                                    record.isRecorded -> CyberColors.Teal
+                                    hasAnyValue -> CyberColors.Amber
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${timeFmt.format(Date(record.scheduledEpoch))} · ว.${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}" +
+                            text = "${timeFmt.format(Date(record.scheduledEpoch))} · วันที่ ${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}" +
                                     if (record.isExtraHalfHour) " (+30น.)" else "",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        if (record.isRecorded) {
+                        if (record.isRecorded || hasAnyValue) {
                             Text(
                                 text = "คน: $peopleSummary  |  รถ: $vehicleSummary",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (record.isRecorded) MaterialTheme.colorScheme.primary else CyberColors.Amber
                             )
+                            if (!record.isRecorded) {
+                                Text(
+                                    text = "มีข้อมูลเดิมในไฟล์ · รอลงช่องของคุณ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyberColors.Amber
+                                )
+                            }
                         } else {
                             Text(
                                 text = "รอลงยอด",
@@ -884,7 +737,7 @@ private fun ActiveShiftView(
                             Text(
                                 text = "หมายเหตุ: ${record.remark}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SurveyAmber
+                                color = CyberColors.Amber
                             )
                         }
                     }
@@ -892,7 +745,7 @@ private fun ActiveShiftView(
                         Icon(
                             Icons.Default.CheckCircle,
                             contentDescription = "บันทึกแล้ว",
-                            tint = SurveyTeal,
+                            tint = CyberColors.Teal,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -921,7 +774,6 @@ private fun HourlyGridEntryDialog(
     var v3 by remember { mutableStateOf(record.vehicleCol3?.toString().orEmpty()) }
     var remark by remember { mutableStateOf(record.remark.orEmpty()) }
 
-    // ช่องปลายทางที่จะให้ OCR หยอดตัวเลขลงไป (ค่าเริ่มต้นคือช่องประจำตัวของกะ)
     var ocrTargetCol by remember { mutableStateOf(defaultRole.columnIndex) }
     var isScanning by remember { mutableStateOf(false) }
     var ocrStatusText by remember { mutableStateOf<String?>(null) }
@@ -984,7 +836,7 @@ private fun HourlyGridEntryDialog(
         title = {
             Column {
                 Text(
-                    text = "ลงยอด ว.${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
+                    text = "ลงยอด วันที่ ${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1000,11 +852,10 @@ private fun HourlyGridEntryDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
-                // แถบ OCR: เลือกช่องปลายทาง + ปุ่มถ่ายรูป / เลือกรูป
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, SurveyTeal.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1061,7 +912,7 @@ private fun HourlyGridEntryDialog(
                             Text(
                                 text = status,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (status.startsWith("✓")) SurveyTeal else SurveyAmber
+                                color = if (status.startsWith("✓")) CyberColors.Teal else CyberColors.Amber
                             )
                         }
                     }
@@ -1110,7 +961,7 @@ private fun HourlyGridEntryDialog(
                         remark
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = SurveyTeal)
+                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal)
             ) {
                 Text("บันทึกยอด")
             }
@@ -1137,10 +988,10 @@ private fun GridNumberField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         colors = if (isHighlighted) {
             OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = SurveyTeal,
-                focusedBorderColor = SurveyTeal,
-                unfocusedLabelColor = SurveyTeal,
-                focusedLabelColor = SurveyTeal
+                unfocusedBorderColor = CyberColors.Teal,
+                focusedBorderColor = CyberColors.Teal,
+                unfocusedLabelColor = CyberColors.Teal,
+                focusedLabelColor = CyberColors.Teal
             )
         } else {
             OutlinedTextFieldDefaults.colors()

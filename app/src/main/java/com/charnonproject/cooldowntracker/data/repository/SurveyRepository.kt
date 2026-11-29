@@ -56,6 +56,14 @@ interface SurveyRepository {
     suspend fun endActiveSession(): QueryResult<Long>
     suspend fun updateWebhookUrl(sessionId: Long, url: String?): QueryResult<Long>
     suspend fun markAllSynced(sessionId: Long)
+    suspend fun mergeAttachedTemplate(
+        sessionId: Long,
+        siteCode: String?,
+        siteName: String?,
+        uri: String,
+        fileName: String,
+        existingCellMap: Map<String, String>
+    )
 }
 
 class SurveyRepositoryImpl(
@@ -166,14 +174,34 @@ class SurveyRepositoryImpl(
             val existingRecords = queries.selectRecordsBySession(sessionId).executeAsList()
             val last = existingRecords.lastOrNull() ?: return@withContext
 
+            val fmt = SimpleDateFormat("HH:mm", Locale.US)
+
+            // กรณีกด +30 นาที ซ้ำตอนที่แถวสุดท้ายยังเป็นรอบครึ่งชั่วโมง (+30น.)
+            // ให้อยู่ช่อง/แถว Excel เดิมเพื่อต่อให้ครบ 1 ชม. ก่อน (ยังไม่ขึ้นชั่วโมงใหม่)
+            if (isHalfHour && last.isExtraHalfHour == 1L) {
+                val nextScheduledEpoch = last.scheduledEpoch + 30 * 60_000L
+                val hourStartEpoch = last.scheduledEpoch - 30 * 60_000L
+                val autoRemark = "ต่อเวลาครบ 1 ชม. (${fmt.format(Date(hourStartEpoch))}-${fmt.format(Date(nextScheduledEpoch))})"
+
+                queries.transaction {
+                    queries.upgradeHalfHourRecordToFullHour(
+                        scheduledEpoch = nextScheduledEpoch,
+                        remark = autoRemark,
+                        id = last.id
+                    )
+                    queries.updateSessionEndEpoch(nextScheduledEpoch, sessionId)
+                }
+                return@withContext
+            }
+
+            // กรณีแถวสุดท้ายครบเต็มชั่วโมงแล้ว -> ค่อยขึ้นชั่วโมงถัดไป (แถวใหม่)
             val nextSlot = (last.slotIndex.toInt() + 1).coerceAtMost(47)
             val (dayNum, shift, hourIdx) = SurveyCellMapper.decodeSlot(nextSlot)
 
             val addedMillis = if (isHalfHour) 30 * 60_000L else 60 * 60_000L
             val nextScheduledEpoch = last.scheduledEpoch + addedMillis
-            val fmt = SimpleDateFormat("HH:mm", Locale.US)
             val autoRemark = if (isHalfHour) {
-                "ทำแทน 30 นาที (${fmt.format(Date(last.scheduledEpoch))}-${fmt.format(Date(nextScheduledEpoch))})"
+                "ต่อเวลา 30 นาที (${fmt.format(Date(last.scheduledEpoch))}-${fmt.format(Date(nextScheduledEpoch))})"
             } else {
                 "ต่อเวลา +1 ชม."
             }
@@ -306,6 +334,74 @@ class SurveyRepositoryImpl(
         queries.transaction {
             queries.markSessionRecordsSynced(sessionId)
             queries.markSessionEventsSynced(sessionId)
+        }
+    }
+
+    override suspend fun mergeAttachedTemplate(
+        sessionId: Long,
+        siteCode: String?,
+        siteName: String?,
+        uri: String,
+        fileName: String,
+        existingCellMap: Map<String, String>
+    ) = withContext(Dispatchers.IO) {
+        val session = queries.selectActiveSession().executeAsOneOrNull() ?: return@withContext
+        val currentRecords = queries.selectRecordsBySession(sessionId).executeAsList()
+        val myRole = runCatching { SurveyRole.valueOf(session.defaultRole) }
+            .getOrDefault(SurveyRole.ROLE_12H)
+
+        val newSiteCode = siteCode?.takeIf { it.isNotBlank() && it != "-" } ?: session.siteCode
+        val newSiteName = siteName?.takeIf { it.isNotBlank() && it != "-" } ?: session.siteName
+
+        queries.transaction {
+            queries.updateSessionSiteAndTemplate(
+                siteCode = newSiteCode,
+                siteName = newSiteName,
+                templateFileUri = uri,
+                templateFileName = fileName,
+                id = sessionId
+            )
+
+            if (existingCellMap.isNotEmpty()) {
+                currentRecords.forEach { rec ->
+                    val shift = runCatching { SurveyShiftType.valueOf(rec.shiftType) }
+                        .getOrDefault(SurveyShiftType.MORNING)
+                    val cells = SurveyCellMapper.mapHourlyRowCells(
+                        dayNumber = rec.dayNumber.toInt(),
+                        shiftType = shift,
+                        hourIndex = rec.hourIndex.toInt()
+                    )
+
+                    // ยึดค่าที่เราลงไปแล้วในแอปเป็นหลัก (rec.xxx ?: ค่าจากไฟล์)
+                    val p1 = rec.peopleCol1 ?: existingCellMap[cells.peopleCol1Cell]?.toDoubleOrNull()?.toLong()
+                    val p2 = rec.peopleCol2 ?: existingCellMap[cells.peopleCol2Cell]?.toDoubleOrNull()?.toLong()
+                    val p3 = rec.peopleCol3 ?: existingCellMap[cells.peopleCol3Cell]?.toDoubleOrNull()?.toLong()
+                    val v1 = rec.vehicleCol1 ?: existingCellMap[cells.vehicleCol1Cell]?.toDoubleOrNull()?.toLong()
+                    val v2 = rec.vehicleCol2 ?: existingCellMap[cells.vehicleCol2Cell]?.toDoubleOrNull()?.toLong()
+                    val v3 = rec.vehicleCol3 ?: existingCellMap[cells.vehicleCol3Cell]?.toDoubleOrNull()?.toLong()
+                    val fileRemark = existingCellMap[cells.remarkCell]?.trim()?.takeIf { it.isNotEmpty() }
+                    val mergedRemark = rec.remark?.takeIf { it.isNotBlank() } ?: fileRemark
+
+                    val myColHasData = when (myRole.columnIndex) {
+                        1 -> p1 != null || v1 != null
+                        2 -> p2 != null || v2 != null
+                        else -> p3 != null || v3 != null
+                    }
+                    val mergedIsRecorded = if (rec.isRecorded == 1L || myColHasData) 1L else 0L
+
+                    queries.updateRecordPrefillMerge(
+                        peopleCol1 = p1,
+                        peopleCol2 = p2,
+                        peopleCol3 = p3,
+                        vehicleCol1 = v1,
+                        vehicleCol2 = v2,
+                        vehicleCol3 = v3,
+                        remark = mergedRemark,
+                        isRecorded = mergedIsRecorded,
+                        id = rec.id
+                    )
+                }
+            }
         }
     }
 }

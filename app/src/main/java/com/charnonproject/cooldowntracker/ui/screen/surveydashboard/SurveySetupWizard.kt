@@ -1,0 +1,1141 @@
+package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.charnonproject.cooldowntracker.data.excel.ParsedSurveyFileInfo
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
+import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
+import com.charnonproject.cooldowntracker.domain.model.ShiftPreset
+import com.charnonproject.cooldowntracker.domain.model.SurveyRole
+import com.charnonproject.cooldowntracker.ui.components.DigitalWheelTimePickerDialog
+import com.charnonproject.cooldowntracker.ui.theme.CyberColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
+import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
+
+private enum class SetupStep {
+    WELCOME,
+    CREATE_NEW_REPORT,
+    SCANNING,
+    CONFIGURE
+}
+
+@Composable
+fun SurveySetupWizard(
+    modifier: Modifier = Modifier,
+    excelReader: SurveyExcelReader = koinInject(),
+    excelExporter: SurveyExcelExporter = koinInject(),
+    settingsPreferences: AppSettingsPreferences = koinInject(),
+    onStartShift: (SurveyDashboardContract.Intent.StartSession) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val workerProfileHistory by settingsPreferences.workerProfileHistory.collectAsState(initial = emptyList())
+
+    var currentStep by remember { mutableStateOf(SetupStep.WELCOME) }
+    var isCreatingReport by remember { mutableStateOf(false) }
+    var scanningFileName by remember { mutableStateOf("") }
+    var parsedInfo by remember { mutableStateOf<ParsedSurveyFileInfo?>(null) }
+
+    // รองรับปุ่ม Back / ปัดขอบจอมือถือให้กลับมาหน้าแรกแทนที่จะปิดแอป
+    BackHandler(enabled = currentStep != SetupStep.WELCOME && currentStep != SetupStep.SCANNING) {
+        currentStep = SetupStep.WELCOME
+    }
+
+    // ค่าฟอร์มสำหรับ Step 3
+    var workerName by remember { mutableStateOf("") }
+    var isWorkerFieldFocused by remember { mutableStateOf(false) }
+    var deviceCode by remember { mutableStateOf("") }
+    var dayNumber by remember { mutableStateOf<Int?>(null) }
+    var defaultRole by remember { mutableStateOf(SurveyRole.ROLE_12H) }
+
+    // ช่องให้เลือกเฉพาะ 2 ช่อง (ตัดช่อง 3 ของหัวหน้าออก แต่ยังกรอกให้หัวหน้าในกริด 3+3 ได้ตามปกติ)
+    val selectableRoles = remember {
+        listOf(SurveyRole.ROLE_12H, SurveyRole.ROLE_8H)
+    }
+
+    // ผลัดเวลาทำงาน: ไม่ไฮไลต์เริ่มต้นให้ user กดเลือกเองเสมอเพื่อกันพลาด
+    var selectedPreset by remember { mutableStateOf<ShiftPreset?>(null) }
+    var isCustomTimeSelected by remember { mutableStateOf(false) }
+    var startHour by remember { mutableStateOf(6) }
+    var startMinute by remember { mutableStateOf(30) }
+    var durationHours by remember { mutableStateOf(8) }
+    val minuteOffset = if (startMinute == 0) 0 else 30
+    var lateRemark by remember { mutableStateOf("") }
+    var showTimeWheel by remember { mutableStateOf(false) }
+
+    // ช่องว่างที่ระบบแนะนำตามวันที่ที่เลือก (จาก ชม. ล่าสุดในไฟล์)
+    val suggestedRole: SurveyRole? = remember(parsedInfo, dayNumber) {
+        val day = dayNumber ?: return@remember null
+        parsedInfo?.let { info ->
+            val raw = if (day == 1) info.suggestedDay1Role else info.suggestedDay2Role
+            if (raw in selectableRoles) raw else SurveyRole.ROLE_12H
+        }
+    }
+
+    // เมื่อสลับวันที่ 1 <-> 2 ให้ไฮไลต์เลือกช่องว่างของวันนั้นให้อัตโนมัติ
+    LaunchedEffect(suggestedRole) {
+        if (suggestedRole != null) {
+            defaultRole = suggestedRole
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val fileName = resolveSetupFileName(context, uri)
+            // ชั้นที่ 1: เช็กนามสกุลไฟล์ต้องเป็น .xlsx เท่านั้น
+            if (!fileName.endsWith(".xlsx", ignoreCase = true)) {
+                Toast.makeText(
+                    context,
+                    "ไม่รองรับไฟล์นี้ กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@rememberLauncherForActivityResult
+            }
+
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            val previousStep = currentStep
+            scanningFileName = fileName
+            currentStep = SetupStep.SCANNING
+
+            scope.launch {
+                val readResult = excelReader.readTemplateInfo(uri, fileName)
+                delay(650L.milliseconds)
+                readResult.onSuccess { info ->
+                    parsedInfo = info
+                    dayNumber = info.suggestedDayNumber
+                    val suggested = if (info.suggestedDayNumber == 1) info.suggestedDay1Role else info.suggestedDay2Role
+                    defaultRole = if (suggested in selectableRoles) suggested else SurveyRole.ROLE_12H
+                    selectedPreset = null
+                    isCustomTimeSelected = false
+                    currentStep = SetupStep.CONFIGURE
+                }.onFailure {
+                    // ชั้นที่ 2: ถ้าแกะโครงสร้าง .xlsx (sheet1.xml) ไม่ได้ -> ห้ามปล่อยผ่าน เด้งกลับหน้าเดิม
+                    Toast.makeText(
+                        context,
+                        "ไฟล์ไม่ถูกต้องหรือไม่ใช่ไฟล์ Excel (.xlsx) ที่รองรับ",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    currentStep = previousStep
+                }
+            }
+        }
+    }
+
+    fun launchFilePicker() {
+        filePicker.launch(
+            arrayOf(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.ms-excel"
+            )
+        )
+    }
+
+    when (currentStep) {
+        SetupStep.WELCOME -> {
+            WelcomeDropzoneStep(
+                modifier = modifier,
+                onPickFile = ::launchFilePicker,
+                onCreateNewReport = { currentStep = SetupStep.CREATE_NEW_REPORT },
+                onSkipWithoutFile = {
+                    parsedInfo = null
+                    dayNumber = null
+                    selectedPreset = null
+                    isCustomTimeSelected = false
+                    currentStep = SetupStep.CONFIGURE
+                }
+            )
+        }
+
+        SetupStep.CREATE_NEW_REPORT -> {
+            SurveyCreateReportStep(
+                isCreating = isCreatingReport,
+                onBack = { currentStep = SetupStep.WELCOME },
+                onCreateReport = { req ->
+                    scope.launch {
+                        isCreatingReport = true
+                        val result = excelExporter.createNewReportFromAsset(req)
+                        isCreatingReport = false
+                        result.onSuccess { (uri, fileName) ->
+                            parsedInfo = ParsedSurveyFileInfo(
+                                fileUri = uri.toString(),
+                                fileName = fileName,
+                                siteCode = req.siteCode.trim().ifEmpty { "-" },
+                                siteName = req.siteName.trim().ifEmpty { "-" },
+                                targetPoint = req.targetPoint.trim().ifEmpty { "-" },
+                                pedestrianType = req.pedestrianType.trim().ifEmpty { "-" },
+                                vehicleType = req.vehicleType.trim().ifEmpty { "-" },
+                                leaderName = req.leaderName.trim().ifEmpty { "-" },
+                                day1Date = req.day1Date.trim().ifEmpty { "-" },
+                                day2Date = req.day2Date.trim().ifEmpty { "-" },
+                                suggestedDayNumber = 1,
+                                suggestedDay1Role = SurveyRole.ROLE_12H,
+                                suggestedDay2Role = SurveyRole.ROLE_12H,
+                                existingCellMap = emptyMap()
+                            )
+                            dayNumber = 1
+                            defaultRole = SurveyRole.ROLE_12H
+                            selectedPreset = null
+                            isCustomTimeSelected = false
+                            currentStep = SetupStep.CONFIGURE
+                        }.onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                "สร้างไฟล์ไม่สำเร็จ: ${err.message}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                },
+                modifier = modifier
+            )
+        }
+
+        SetupStep.SCANNING -> {
+            ScanningFileStep(
+                fileName = scanningFileName,
+                modifier = modifier
+            )
+        }
+
+        SetupStep.CONFIGURE -> {
+            val hasSelectedShift = selectedPreset != null || isCustomTimeSelected
+            val endHour = (startHour + durationHours) % 24
+            val startStr = String.format(Locale.US, "%02d:%02d", startHour, startMinute)
+            val endStr = String.format(Locale.US, "%02d:%02d", endHour, startMinute)
+
+            val trimmedWorkerQuery = workerName.trim()
+            val autocompleteSuggestions = remember(workerProfileHistory, trimmedWorkerQuery) {
+                if (trimmedWorkerQuery.isEmpty()) {
+                    emptyList()
+                } else {
+                    workerProfileHistory.filter {
+                        it.name.contains(trimmedWorkerQuery, ignoreCase = true) &&
+                                !it.name.equals(trimmedWorkerQuery, ignoreCase = true)
+                    }
+                }
+            }
+
+            Column(
+                modifier = modifier
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // 1. การ์ดข้อมูลไซต์ที่อ่านได้จากไฟล์ (ช่องไหนไม่มีข้อมูลแสดง "-")
+                SiteBriefingCard(
+                    info = parsedInfo,
+                    onChangeFile = ::launchFilePicker
+                )
+
+                // 2. ข้อมูลผู้ปฏิบัติงาน + วันที่ปฏิบัติงาน
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "ผู้ปฏิบัติงาน & วันที่ลงข้อมูล",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = workerName,
+                                onValueChange = { workerName = it },
+                                label = { Text("ชื่อ-นามสกุล") },
+                                placeholder = {
+                                    Text(
+                                        text = "ระบุชื่อ-นามสกุล",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1.5f)
+                                    .onFocusChanged { isWorkerFieldFocused = it.isFocused }
+                            )
+                            OutlinedTextField(
+                                value = deviceCode,
+                                onValueChange = { deviceCode = it },
+                                label = { Text("เลขเครื่อง") },
+                                placeholder = {
+                                    Text(
+                                        text = "เลขเครื่องA",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        // ตัวช่วยเลือกชื่อ + เลขเครื่อง: แสดงชิปล่าสุดเมื่อช่องว่าง
+                        if (trimmedWorkerQuery.isEmpty() && workerProfileHistory.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(workerProfileHistory.take(4)) { saved ->
+                                    val chipText = if (saved.deviceCode.isNotBlank()) {
+                                        "${saved.name} (${saved.deviceCode})"
+                                    } else {
+                                        saved.name
+                                    }
+                                    InputChip(
+                                        selected = false,
+                                        onClick = {
+                                            workerName = saved.name
+                                            if (saved.deviceCode.isNotBlank()) {
+                                                deviceCode = saved.deviceCode
+                                            }
+                                        },
+                                        label = { Text(chipText, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "ลบประวัติชื่อ",
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clickable {
+                                                        scope.launch {
+                                                            settingsPreferences.removeWorkerProfileFromHistory(saved.name)
+                                                        }
+                                                    }
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Autocomplete Inline Card: เติมทั้งชื่อและเลขเครื่องพร้อมกัน
+                        if (isWorkerFieldFocused && autocompleteSuggestions.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    autocompleteSuggestions.take(5).forEachIndexed { idx, suggestion ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    workerName = suggestion.name
+                                                    if (suggestion.deviceCode.isNotBlank()) {
+                                                        deviceCode = suggestion.deviceCode
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Person,
+                                                    contentDescription = null,
+                                                    tint = CyberColors.Teal,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = suggestion.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (suggestion.deviceCode.isNotBlank()) {
+                                                    Text(
+                                                        text = suggestion.deviceCode,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontFamily = FontFamily.Monospace
+                                                        ),
+                                                        color = CyberColors.Teal,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        settingsPreferences.removeWorkerProfileFromHistory(suggestion.name)
+                                                    }
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "ลบชื่อนี้",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        if (idx < autocompleteSuggestions.take(5).lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ปุ่มเลือกวันที่ 1 / วันที่ 2 (ถ้าไม่ได้ใส่ไฟล์จะยังไม่ไฮไลต์วันไหนเลย)
+                        Text(
+                            text = if (parsedInfo != null) {
+                                "ปฏิบัติงานวันที่ (ไฮไลต์วันที่ยังลงยอดไม่ครบ)"
+                            } else {
+                                "ปฏิบัติงานวันที่ (กรุณาเลือก)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val d1Label = parsedInfo?.day1Date?.takeIf { it != "-" }
+                                ?.let { "วันที่ 1 ($it)" } ?: "วันที่ 1"
+                            val d2Label = parsedInfo?.day2Date?.takeIf { it != "-" }
+                                ?.let { "วันที่ 2 ($it)" } ?: "วันที่ 2"
+
+                            DaySelectButton(
+                                label = d1Label,
+                                selected = dayNumber == 1,
+                                onClick = { dayNumber = 1 },
+                                modifier = Modifier.weight(1f)
+                            )
+                            DaySelectButton(
+                                label = d2Label,
+                                selected = dayNumber == 2,
+                                onClick = { dayNumber = 2 },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        // เลือกช่องลงยอด (เหลือเฉพาะช่อง 1 และช่อง 2 · ไฮไลต์ช่องว่างจาก ชม. ล่าสุด)
+                        Text(
+                            text = "เลือกช่องลงข้อมูล (แนะนำช่องว่างจาก ชม. ล่าสุด)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            selectableRoles.forEach { role ->
+                                val isSelected = defaultRole == role
+                                val isRecommended = suggestedRole == role
+                                Surface(
+                                    onClick = { defaultRole = role },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = when {
+                                        isSelected -> CyberColors.Teal.copy(alpha = 0.20f)
+                                        isRecommended -> CyberColors.Teal.copy(alpha = 0.08f)
+                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.8.dp else 1.dp,
+                                        color = when {
+                                            isSelected -> CyberColors.Teal
+                                            isRecommended -> CyberColors.Teal.copy(alpha = 0.55f)
+                                            else -> MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = role.shortLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) CyberColors.Teal else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (isRecommended) "ว่าง · แนะนำ" else role.displayName.substringAfter("(").removeSuffix(")"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isRecommended) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isRecommended) CyberColors.Teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. เลือกผลัดเวลาทำงาน (ไม่ไฮไลต์เริ่มต้น ให้ user กดเลือกเองกันพลาด)
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "ผลัดเวลาทำงาน (กรุณาเลือก)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        // Grid 3×2 (5 ผลัดมาตรฐาน + ปุ่ม "เลือกเวลาเอง")
+                        val shiftOptions: List<ShiftPreset?> = remember {
+                            ShiftPreset.entries.map<ShiftPreset, ShiftPreset?> { it } + null
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            shiftOptions.chunked(3).forEach { rowOptions ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    rowOptions.forEach { preset ->
+                                        val isSelected = if (preset == null) {
+                                            isCustomTimeSelected
+                                        } else {
+                                            selectedPreset == preset
+                                        }
+                                        val titleText = if (preset == null) {
+                                            "เลือกเวลาเอง"
+                                        } else {
+                                            preset.label.substringBefore("(").trim()
+                                        }
+                                        val subText = if (preset == null) {
+                                            "แตะเพื่อตั้งเวลา"
+                                        } else {
+                                            val pEndHour = (preset.startHour + preset.durationHours) % 24
+                                            String.format(
+                                                Locale.US,
+                                                "%02d:%02d-%02d:%02d",
+                                                preset.startHour,
+                                                preset.startMinute,
+                                                pEndHour,
+                                                preset.startMinute
+                                            )
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                if (preset == null) {
+                                                    showTimeWheel = true
+                                                } else {
+                                                    selectedPreset = preset
+                                                    isCustomTimeSelected = false
+                                                    startHour = preset.startHour
+                                                    startMinute = preset.startMinute
+                                                    durationHours = preset.durationHours
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSelected) {
+                                                CyberColors.Teal.copy(alpha = 0.20f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) {
+                                                    CyberColors.Teal
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant
+                                                }
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                                            ) {
+                                                Text(
+                                                    text = titleText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = if (isSelected) CyberColors.Teal else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = subText,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = if (preset == null) FontFamily.Default else FontFamily.Monospace
+                                                    ),
+                                                    fontSize = 10.sp,
+                                                    color = if (isSelected) {
+                                                        CyberColors.Teal.copy(alpha = 0.9f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                    repeat(3 - rowOptions.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+
+                        // การ์ดเวลาดิจิทัล
+                        Surface(
+                            onClick = { showTimeWheel = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(
+                                width = 1.2.dp,
+                                color = if (hasSelectedShift) {
+                                    CyberColors.Teal.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = if (hasSelectedShift) {
+                                            "เริ่มผลัด (แตะเพื่อตั้งเวลา/จำนวนชั่วโมง)"
+                                        } else {
+                                            "กรุณาเลือกผลัดด้านบน หรือแตะเพื่อตั้งเวลาเอง"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hasSelectedShift) CyberColors.Teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hasSelectedShift) startStr else "--:--",
+                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (hasSelectedShift) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                            }
+                                        )
+                                        Text(
+                                            text = "➔",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = if (hasSelectedShift) CyberColors.Teal else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = if (hasSelectedShift) endStr else "--:--",
+                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = "ตั้งเวลา",
+                                    tint = if (hasSelectedShift) CyberColors.Teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+
+                        // ป้ายแสดงจำนวนชั่วโมงและนาทีลงยอด (อ่านอย่างเดียว ผูกตามเวลาเริ่มผลัดอัตโนมัติ)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (hasSelectedShift) {
+                                    Text(
+                                        text = "ระยะเวลา: $durationHours ชม.",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "ลงยอดทุกนาทีที่ :${minuteOffset.toString().padStart(2, '0')}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyberColors.Teal
+                                    )
+                                } else {
+                                    Text(
+                                        text = "ยังไม่ได้เลือกผลัดเวลาทำงาน",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = lateRemark,
+                            onValueChange = { lateRemark = it },
+                            label = { Text("หมายเหตุเริ่มผลัด (ไม่บังคับ)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                // ปุ่มกลับ + ปุ่มเริ่มผลัด (อัตราส่วน 1 : 3)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { currentStep = SetupStep.WELCOME },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                    ) {
+                        Text(
+                            text = "กลับ",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val selectedDay = dayNumber
+                            if (selectedDay == null) {
+                                Toast.makeText(context, "กรุณาเลือกวันที่ปฏิบัติงาน", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (!hasSelectedShift) {
+                                Toast.makeText(context, "กรุณาเลือกผลัดเวลาทำงาน", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            val info = parsedInfo
+                            onStartShift(
+                                SurveyDashboardContract.Intent.StartSession(
+                                    siteCode = info?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
+                                    siteName = info?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
+                                    workerName = workerName,
+                                    deviceCode = deviceCode,
+                                    dayNumber = selectedDay,
+                                    defaultRole = defaultRole,
+                                    startHour = startHour,
+                                    startMinute = startMinute,
+                                    durationHours = durationHours,
+                                    minuteOffset = minuteOffset,
+                                    lateRemark = lateRemark,
+                                    templateFileUri = info?.fileUri,
+                                    templateFileName = info?.fileName,
+                                    existingCellMap = info?.existingCellMap.orEmpty()
+                                )
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(3f)
+                            .height(54.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("เริ่มผลัด", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showTimeWheel) {
+        DigitalWheelTimePickerDialog(
+            title = "ตั้งเวลาผลัดเอง",
+            initialHour = startHour,
+            initialMinute = startMinute,
+            initialDurationHours = durationHours,
+            onDismiss = { showTimeWheel = false },
+            onConfirm = { h, m, dur ->
+                selectedPreset = null
+                isCustomTimeSelected = true
+                startHour = h
+                startMinute = m
+                durationHours = dur
+                showTimeWheel = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun WelcomeDropzoneStep(
+    modifier: Modifier = Modifier,
+    onPickFile: () -> Unit,
+    onCreateNewReport: () -> Unit,
+    onSkipWithoutFile: () -> Unit
+) {
+    Box(
+        modifier = modifier.padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "FIELD SURVEY SYSTEM",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyberColors.Teal,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.6.sp
+                )
+                Text(
+                    text = "ยินดีต้อนรับสู่โหมดบันทึกยอดหน้างาน",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "นำเข้าไฟล์รายงาน (.xlsx) จากเครื่องหรือ LINE เพื่อดึงข้อมูลไซต์และตรวจสอบช่องว่างอัตโนมัติ",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Surface(
+                onClick = onPickFile,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(
+                    width = 1.8.dp,
+                    brush = Brush.linearGradient(listOf(CyberColors.Teal, CyberColors.Cyan))
+                ),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    CyberColors.Teal.copy(alpha = 0.14f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .background(CyberColors.Teal.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.UploadFile,
+                            contentDescription = null,
+                            tint = CyberColors.Teal,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "แตะเพื่อใส่ไฟล์งาน (.xlsx)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "รองรับไฟล์รายงานที่รับต่อจากผลัดก่อนทาง LINE",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onCreateNewReport,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.4.dp, CyberColors.Teal),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = CyberColors.Teal)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "สร้างใบรายงานใหม่ (.xlsx)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = CyberColors.Teal
+                )
+            }
+            TextButton(onClick = onSkipWithoutFile) {
+                Text("ข้าม (เริ่มผลัดแบบยังไม่ใช้ไฟล์ต้นฉบับ)")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanningFileStep(
+    fileName: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            CircularProgressIndicator(
+                color = CyberColors.Teal,
+                strokeWidth = 4.dp,
+                modifier = Modifier.size(56.dp)
+            )
+            Text(
+                text = "กำลังอ่านข้อมูลจากไฟล์รายงาน...",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = fileName,
+                style = MaterialTheme.typography.bodySmall,
+                color = CyberColors.Teal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SiteBriefingCard(
+    info: ParsedSurveyFileInfo?,
+    onChangeFile: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.2.dp, CyberColors.Teal.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AttachFile,
+                        contentDescription = null,
+                        tint = CyberColors.Teal,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = info?.fileName ?: "ยังไม่ได้ใส่ไฟล์งาน (.xlsx)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(
+                    onClick = onChangeFile,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(if (info != null) "เปลี่ยนไฟล์" else "ใส่ไฟล์", fontSize = 12.sp)
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            BriefingRow("รหัสจับตัวเลข", info?.siteCode ?: "-")
+            BriefingRow("ชื่อไซต์", info?.siteName ?: "-")
+            BriefingRow("ชื่อหัวหน้าทีม", info?.leaderName ?: "-")
+            BriefingRow(
+                "วันที่",
+                if (info != null) "วันที่ 1: ${info.day1Date}  ·  วันที่ 2: ${info.day2Date}" else "-"
+            )
+            BriefingRow("รูปแบบจับคน", info?.pedestrianType ?: "-")
+            BriefingRow("รูปแบบจับรถ", info?.vehicleType ?: "-")
+        }
+    }
+}
+
+@Composable
+private fun BriefingRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(96.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun DaySelectButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) CyberColors.Teal.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (selected) 1.6.dp else 1.dp,
+            color = if (selected) CyberColors.Teal else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) CyberColors.Teal else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun resolveSetupFileName(context: Context, uri: Uri): String {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) return cursor.getString(idx) ?: "report.xlsx"
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "report.xlsx"
+}

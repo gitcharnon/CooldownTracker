@@ -6,19 +6,11 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 
-/**
- * Project: CooldownTracker
- * File: SurveyDashboardContract
- * * Description: [...]
- * * Created by lakec on 11/25/2026 at 3:26 PM
- * * Update Logs:
- */
-
 object SurveyDashboardContract {
 
     data class State(
         val isLoading: Boolean = true,
-        val isSyncing: Boolean = false,
+        val isExporting: Boolean = false,
         val activeSession: SurveySessionModel? = null,
         val records: List<SurveyRecordModel> = emptyList(),
         val events: List<SurveyEventLogModel> = emptyList(),
@@ -48,15 +40,12 @@ object SurveyDashboardContract {
             val minuteOffset: Int,
             val lateRemark: String?,
             val templateFileUri: String?,
-            val templateFileName: String?
+            val templateFileName: String?,
+            val existingCellMap: Map<String, String> = emptyMap()
         ) : Intent
 
-        data class AttachTemplateFile(
-            val uri: String,
-            val fileName: String
-        ) : Intent
-        data class UpdateWebhookUrl(val url: String) : Intent
-        data object SyncToGoogleSheet : Intent
+        data class AttachTemplateFile(val uri: String, val fileName: String) : Intent
+        data object OpenExcelInExternalApp : Intent
         data object ExportExcelAndShare : Intent
 
         data class RecordHourlyGrid(
@@ -74,13 +63,16 @@ object SurveyDashboardContract {
         data class ToggleRealtimeEvent(val eventType: SurveyEventType) : Intent
         data class AddSpecialEvent(val note: String) : Intent
         data object EndSession : Intent
+        data object ExportAndEndSession : Intent
         data class ToggleSidebar(val enabled: Boolean) : Intent
     }
 
     sealed interface Effect {
         data object RequestOverlayPermission : Effect
         data object StopSidebar : Effect
+        data class OpenExcelUri(val uriString: String) : Effect
         data class ShareExcelUri(val uriString: String) : Effect
+        data class ShareExcelThenConfirmEnd(val uriString: String) : Effect
         data class ShowToast(val message: String) : Effect
     }
 }

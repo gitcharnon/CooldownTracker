@@ -150,3 +150,29 @@ UPDATE SurveyRecord SET syncStatus = 'SYNCED' WHERE sessionId = ? AND isRecorded
 
 markSessionEventsSynced:
 UPDATE SurveyEventLog SET syncStatus = 'SYNCED' WHERE sessionId = ?;
+
+updateSessionSiteAndTemplate:
+UPDATE SurveySession
+SET siteCode = ?, siteName = ?, templateFileUri = ?, templateFileName = ?
+WHERE id = ?;
+
+updateRecordPrefillMerge:
+UPDATE SurveyRecord
+SET peopleCol1 = ?,
+    peopleCol2 = ?,
+    peopleCol3 = ?,
+    vehicleCol1 = ?,
+    vehicleCol2 = ?,
+    vehicleCol3 = ?,
+    remark = ?,
+    isRecorded = ?
+WHERE id = ?;
+
+upgradeHalfHourRecordToFullHour:
+UPDATE SurveyRecord
+SET isExtraHalfHour = 0,
+    scheduledEpoch = ?,
+    remark = ?,
+    isRecorded = 0,
+    syncStatus = 'PENDING'
+WHERE id = ?;

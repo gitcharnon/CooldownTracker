@@ -271,7 +271,7 @@ fun SurveySidebarContent(
                                     ) {
                                         Column {
                                             Text(
-                                                text = "ว.${nextPending.dayNumber} ${nextPending.shiftType.displayName} ชม.${nextPending.hourIndex}",
+                                                text = "วันที่${nextPending.dayNumber} ${nextPending.shiftType.displayName} ชม.${nextPending.hourIndex}",
                                                 color = Color.White,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold
@@ -446,7 +446,7 @@ private fun SidebarQuickGridForm(
         modifier = Modifier.verticalScroll(rememberScrollState())
     ) {
         Text(
-            text = "ว.${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
+            text = "วันที่${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
             color = HudNeon,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold

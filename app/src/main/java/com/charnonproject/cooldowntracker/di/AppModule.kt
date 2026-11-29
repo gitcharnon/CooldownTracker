@@ -6,6 +6,7 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.alarm.AndroidAlarmScheduler
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.CooldownTrackerDatabase
 import com.charnonproject.cooldowntracker.data.local.DatabaseAdapters
@@ -118,8 +119,10 @@ val appModule = module {
         SurveyDashboardViewModel(
             repository = get(),
             settingsPreferences = get(),
-            syncClient = get(),
-            excelExporter = get()
+            excelExporter = get(),
+            excelReader = get()
         )
     }
+
+    single { SurveyExcelReader(context = androidContext()) }
 }

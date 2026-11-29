@@ -1,13 +1,5 @@
 package com.charnonproject.cooldowntracker.data.local
 
-/**
- * Project: CooldownTracker
- * File: SurveyExcelExporter
- * * Description: [...]
- * * Created by lakec on 11/26/2026 at 9:21 AM
- * * Update Logs:
- */
-
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -36,10 +28,100 @@ import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 
+data class NewReportHeaderRequest(
+    val siteCode: String,
+    val siteName: String,
+    val targetPoint: String,
+    val pedestrianType: String,
+    val vehicleType: String,
+    val leaderName: String,
+    val day1Date: String,
+    val day2Date: String
+)
+
 class SurveyExcelExporter(
     private val context: Context,
     private val syncClient: SurveySheetSyncClient
 ) {
+    /**
+     * สร้างไฟล์ใบรายงาน .xlsx ใหม่จากต้นแบบใน assets/survey_template.xlsx
+     * พร้อมเติมข้อมูลหัวตาราง E1..O4 แล้วคืนค่า Pair(fileUri, fileName)
+     */
+    suspend fun createNewReportFromAsset(
+        request: NewReportHeaderRequest,
+        assetFileName: String = "survey_template.xlsx"
+    ): Result<Pair<Uri, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val headerPatches = buildList {
+                request.siteCode.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("E1", it, isNumber = false))
+                }
+                request.siteName.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("K1", "site $it", isNumber = false))
+                }
+                request.targetPoint.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("O1", it, isNumber = false))
+                }
+                request.pedestrianType.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("E2", it, isNumber = false))
+                }
+                request.vehicleType.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("O2", it, isNumber = false))
+                }
+                request.leaderName.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("E3", it, isNumber = false))
+                    add(CellPatch("O3", it, isNumber = false))
+                }
+                request.day1Date.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("E4", it, isNumber = false))
+                }
+                request.day2Date.trim().takeIf { it.isNotEmpty() }?.let {
+                    add(CellPatch("O4", it, isNumber = false))
+                }
+            }
+
+            val templateDir = File(context.filesDir, "survey_templates").apply { mkdirs() }
+            val safeName = request.siteName.trim()
+                .ifBlank { request.siteCode.trim() }
+                .ifBlank { "รายงานหน้างาน" }
+                .replace(Regex("[^a-zA-Z0-9ก-๙ _-]"), "_")
+            val fileName = "$safeName.xlsx"
+            val outFile = File(templateDir, fileName)
+
+            context.assets.open(assetFileName).use { rawIn ->
+                ZipInputStream(rawIn).use { zis ->
+                    ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+                        var entry: ZipEntry? = zis.nextEntry
+                        while (entry != null) {
+                            val entryName = entry.name
+                            val entryBytes = zis.readBytes()
+
+                            val finalBytes = if (entryName == "xl/worksheets/sheet1.xml") {
+                                patchSheetXml(
+                                    xmlBytes = entryBytes,
+                                    patches = headerPatches,
+                                    checkInCell1 = "",
+                                    checkInCell2 = "",
+                                    stampText = ""
+                                )
+                            } else {
+                                entryBytes
+                            }
+
+                            zos.putNextEntry(ZipEntry(entryName))
+                            zos.write(finalBytes)
+                            zos.closeEntry()
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+            }
+
+            Uri.fromFile(outFile) to fileName
+        }
+    }
+
     /**
      * ก๊อปปี้ไฟล์ .xlsx ต้นฉบับจาก templateFileUri -> แทรกเฉพาะเซลล์ที่บันทึก -> คืน FileProvider Uri สำหรับแชร์เข้า LINE
      */
@@ -128,8 +210,8 @@ class SurveyExcelExporter(
 
         val ns = sheetData.namespaceURI
 
-        // 1. เช็กช่องตอกบัตรช่องแรกก่อน (ถ้ามีชื่อเพื่อนอยู่แล้วให้ลงช่องที่ 2 กันเขียนทับ)
-        if (stampText.isNotBlank()) {
+        // 1. เช็กช่องลงชื่อช่องแรกก่อน (ถ้ามีชื่อเพื่อนอยู่แล้วให้ลงช่องที่ 2 กันเขียนทับ)
+        if (stampText.isNotBlank() && checkInCell1.isNotBlank()) {
             val targetCheckInCell = if (isCellEmpty(sheetData, checkInCell1)) {
                 checkInCell1
             } else {
@@ -138,7 +220,7 @@ class SurveyExcelExporter(
             upsertCell(doc, sheetData, ns, targetCheckInCell, stampText, isNumber = false)
         }
 
-        // 2. เขียนทับเฉพาะเซลล์ข้อมูล (คน/รถ/หมายเหตุ/เหตุการณ์แถว 48-53)
+        // 2. เขียนทับเฉพาะเซลล์ข้อมูล (หัวตาราง / คน / รถ / หมายเหตุ / เหตุการณ์แถว 48-53)
         patches.forEach { patch ->
             upsertCell(doc, sheetData, ns, patch.cell, patch.value.toString(), patch.isNumber)
         }

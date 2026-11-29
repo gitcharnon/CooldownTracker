@@ -31,11 +31,11 @@ enum class ShiftPreset(
     val startMinute: Int,
     val durationHours: Int
 ) {
-    MORNING_8H("เช้า 06:30–14:30", 6, 30, 8),
-    AFTERNOON_8H("บ่าย 14:30–22:30", 14, 30, 8),
-    NIGHT_8H("ดึก 22:30–06:30", 22, 30, 8),
-    MORNING_12H("12ชม. เช้า 06:30–18:30", 6, 30, 12),
-    EVENING_12H("12ชม. เย็น 18:30–06:30", 18, 30, 12)
+    MORNING_8H("เช้า", 6, 30, 8),
+    AFTERNOON_8H("บ่าย", 14, 30, 8),
+    NIGHT_8H("ดึก", 22, 30, 8),
+    MORNING_12H("12ชม. เช้า", 6, 30, 12),
+    EVENING_12H("12ชม. ดึก", 18, 30, 12)
 }
 
 data class HourlyCellRow(

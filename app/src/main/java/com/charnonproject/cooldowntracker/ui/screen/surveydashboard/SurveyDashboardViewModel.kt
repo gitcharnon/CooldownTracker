@@ -1,19 +1,12 @@
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
-/**
- * Project: CooldownTracker
- * File: SurveyDashboardViewModel
- * * Description: [...]
- * * Created by lakec on 11/25/2026 at 3:27 PM
- * * Update Logs:
- */
-
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
-import com.charnonproject.cooldowntracker.data.remote.SurveySheetSyncClient
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,11 +25,11 @@ import kotlinx.coroutines.launch
 class SurveyDashboardViewModel(
     private val repository: SurveyRepository,
     private val settingsPreferences: AppSettingsPreferences,
-    private val syncClient: SurveySheetSyncClient,
-    private val excelExporter: SurveyExcelExporter
+    private val excelExporter: SurveyExcelExporter,
+    private val excelReader: SurveyExcelReader
 ) : ViewModel() {
 
-    private val isSyncing = MutableStateFlow(false)
+    private val isExporting = MutableStateFlow(false)
 
     private val sessionWithDetails = repository.observeActiveSession().flatMapLatest { session ->
         if (session == null) {
@@ -54,11 +47,11 @@ class SurveyDashboardViewModel(
     val state: StateFlow<SurveyDashboardContract.State> = combine(
         sessionWithDetails,
         settingsPreferences.isSidebarEnabled,
-        isSyncing
-    ) { (session, records, events), sidebarEnabled, syncing ->
+        isExporting
+    ) { (session, records, events), sidebarEnabled, exporting ->
         SurveyDashboardContract.State(
             isLoading = false,
-            isSyncing = syncing,
+            isExporting = exporting,
             activeSession = session,
             records = records,
             events = events,
@@ -79,19 +72,32 @@ class SurveyDashboardViewModel(
             is SurveyDashboardContract.Intent.AttachTemplateFile -> {
                 val session = state.value.activeSession ?: return
                 viewModelScope.launch {
-                    repository.updateSessionTemplate(session.id, intent.uri, intent.fileName)
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("ผูกไฟล์ ${intent.fileName} แล้ว"))
+                    val readResult = excelReader.readTemplateInfo(Uri.parse(intent.uri), intent.fileName)
+                    readResult.onSuccess { parsed ->
+                        repository.mergeAttachedTemplate(
+                            sessionId = session.id,
+                            siteCode = parsed.siteCode,
+                            siteName = parsed.siteName,
+                            uri = intent.uri,
+                            fileName = intent.fileName,
+                            existingCellMap = parsed.existingCellMap
+                        )
+                        _effect.send(
+                            SurveyDashboardContract.Effect.ShowToast(
+                                "ผูกไฟล์ ${intent.fileName} และอัปเดตยอดเดิมเรียบร้อย"
+                            )
+                        )
+                    }.onFailure {
+                        _effect.send(
+                            SurveyDashboardContract.Effect.ShowToast(
+                                "ไฟล์ไม่ถูกต้อง กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น"
+                            )
+                        )
+                    }
                 }
             }
-            is SurveyDashboardContract.Intent.UpdateWebhookUrl -> {
-                val session = state.value.activeSession ?: return
-                viewModelScope.launch {
-                    repository.updateWebhookUrl(session.id, intent.url)
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึก Google Sheet URL แล้ว"))
-                }
-            }
-            SurveyDashboardContract.Intent.SyncToGoogleSheet -> syncToGoogleSheet()
-            SurveyDashboardContract.Intent.ExportExcelAndShare -> exportExcel()
+            SurveyDashboardContract.Intent.OpenExcelInExternalApp -> exportExcel(openExternally = true)
+            SurveyDashboardContract.Intent.ExportExcelAndShare -> exportExcel(openExternally = false)
             is SurveyDashboardContract.Intent.RecordHourlyGrid -> {
                 viewModelScope.launch {
                     repository.recordHourlyGrid(
@@ -133,9 +139,10 @@ class SurveyDashboardViewModel(
             SurveyDashboardContract.Intent.EndSession -> {
                 viewModelScope.launch {
                     repository.endActiveSession()
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("จบกะเรียบร้อย"))
+                    _effect.send(SurveyDashboardContract.Effect.ShowToast("จบผลัดเรียบร้อย"))
                 }
             }
+            SurveyDashboardContract.Intent.ExportAndEndSession -> exportAndEndSession()
             is SurveyDashboardContract.Intent.ToggleSidebar -> {
                 viewModelScope.launch {
                     settingsPreferences.setSidebarEnabled(intent.enabled)
@@ -149,49 +156,48 @@ class SurveyDashboardViewModel(
         }
     }
 
-    private fun syncToGoogleSheet() {
-        val current = state.value
-        val session = current.activeSession ?: return
-        val url = session.sheetWebhookUrl
-        if (url.isNullOrBlank()) {
-            viewModelScope.launch {
-                _effect.send(SurveyDashboardContract.Effect.ShowToast("กรุณาวางลิงก์ Apps Script ก่อน Sync"))
-            }
-            return
-        }
-        viewModelScope.launch {
-            isSyncing.value = true
-            val result = syncClient.syncSessionToGoogleSheet(
-                webhookUrl = url,
-                session = session,
-                records = current.records,
-                events = current.events
-            )
-            isSyncing.value = false
-            result.onSuccess { count ->
-                repository.markAllSynced(session.id)
-                _effect.send(SurveyDashboardContract.Effect.ShowToast("Sync Google Sheet สำเร็จ ($count ช่อง)"))
-            }.onFailure { err ->
-                _effect.send(SurveyDashboardContract.Effect.ShowToast("Sync ไม่สำเร็จ: ${err.message}"))
-            }
-        }
-    }
-
-    private fun exportExcel() {
+    private fun exportExcel(openExternally: Boolean) {
         val current = state.value
         val session = current.activeSession ?: return
         viewModelScope.launch {
-            isSyncing.value = true
+            isExporting.value = true
             val result = excelExporter.exportPatchedExcel(
                 session = session,
                 records = current.records,
                 events = current.events
             )
-            isSyncing.value = false
+            isExporting.value = false
             result.onSuccess { uri ->
-                _effect.send(SurveyDashboardContract.Effect.ShareExcelUri(uri.toString()))
+                if (openExternally) {
+                    _effect.send(SurveyDashboardContract.Effect.OpenExcelUri(uri.toString()))
+                } else {
+                    _effect.send(SurveyDashboardContract.Effect.ShareExcelUri(uri.toString()))
+                }
             }.onFailure { err ->
-                _effect.send(SurveyDashboardContract.Effect.ShowToast("ส่งออก Excel ไม่สำเร็จ: ${err.message}"))
+                _effect.send(SurveyDashboardContract.Effect.ShowToast("เปิด/ส่งออกไฟล์ไม่สำเร็จ: ${err.message}"))
+            }
+        }
+    }
+
+    private fun exportAndEndSession() {
+        val current = state.value
+        val session = current.activeSession ?: return
+        viewModelScope.launch {
+            isExporting.value = true
+            val result = excelExporter.exportPatchedExcel(
+                session = session,
+                records = current.records,
+                events = current.events
+            )
+            isExporting.value = false
+            result.onSuccess { uri ->
+                _effect.send(SurveyDashboardContract.Effect.ShareExcelThenConfirmEnd(uri.toString()))
+            }.onFailure { err ->
+                _effect.send(
+                    SurveyDashboardContract.Effect.ShowToast(
+                        "ส่งออกไฟล์ไม่สำเร็จ: ${err.message}"
+                    )
+                )
             }
         }
     }
@@ -204,7 +210,9 @@ class SurveyDashboardViewModel(
             return
         }
         viewModelScope.launch {
-            val (timeRange, records) = SurveyCellMapper.generateShiftRecords(
+            settingsPreferences.addWorkerProfileToHistory(intent.workerName, intent.deviceCode)
+
+            val (timeRange, rawRecords) = SurveyCellMapper.generateShiftRecords(
                 dayNumber = intent.dayNumber,
                 startHour = intent.startHour,
                 startMinute = intent.startMinute,
@@ -212,6 +220,40 @@ class SurveyDashboardViewModel(
                 minuteOffset = intent.minuteOffset,
                 lateRemark = intent.lateRemark?.trim()?.ifBlank { null }
             )
+
+            val cellMap = intent.existingCellMap
+            val prefilledRecords = if (cellMap.isEmpty()) {
+                rawRecords
+            } else {
+                rawRecords.map { rec ->
+                    val cells = SurveyCellMapper.mapHourlyRowCells(rec.dayNumber, rec.shiftType, rec.hourIndex)
+                    val p1 = cellMap[cells.peopleCol1Cell]?.toDoubleOrNull()?.toInt()
+                    val p2 = cellMap[cells.peopleCol2Cell]?.toDoubleOrNull()?.toInt()
+                    val p3 = cellMap[cells.peopleCol3Cell]?.toDoubleOrNull()?.toInt()
+                    val v1 = cellMap[cells.vehicleCol1Cell]?.toDoubleOrNull()?.toInt()
+                    val v2 = cellMap[cells.vehicleCol2Cell]?.toDoubleOrNull()?.toInt()
+                    val v3 = cellMap[cells.vehicleCol3Cell]?.toDoubleOrNull()?.toInt()
+                    val existingRemark = cellMap[cells.remarkCell]?.trim()?.takeIf { it.isNotEmpty() }
+
+                    val myColHasData = when (intent.defaultRole.columnIndex) {
+                        1 -> p1 != null || v1 != null
+                        2 -> p2 != null || v2 != null
+                        else -> p3 != null || v3 != null
+                    }
+
+                    rec.copy(
+                        peopleCol1 = p1,
+                        peopleCol2 = p2,
+                        peopleCol3 = p3,
+                        vehicleCol1 = v1,
+                        vehicleCol2 = v2,
+                        vehicleCol3 = v3,
+                        remark = existingRemark ?: rec.remark,
+                        isRecorded = myColHasData
+                    )
+                }
+            }
+
             val session = SurveySessionModel(
                 siteCode = intent.siteCode.trim().ifBlank { "SITE-01" },
                 siteName = intent.siteName.trim().ifBlank { "ไซต์หน้างาน" },
@@ -227,11 +269,12 @@ class SurveyDashboardViewModel(
                 isCheckedIn = true,
                 isActive = true
             )
-            repository.startNewSession(session, records)
+
+            repository.startNewSession(session, prefilledRecords)
             val stamp = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
             )
-            _effect.send(SurveyDashboardContract.Effect.ShowToast("เริ่มกะแล้ว · $stamp"))
+            _effect.send(SurveyDashboardContract.Effect.ShowToast("เริ่มผลัดแล้ว · $stamp"))
         }
     }
 }

@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
 
+data class WorkerProfileHistory(
+    val name: String,
+    val deviceCode: String
+)
+
 class AppSettingsPreferences(context: Context) {
 
     private val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.create(
@@ -40,6 +45,51 @@ class AppSettingsPreferences(context: Context) {
     }
 
     val isSidebarEnabled: Flow<Boolean> = settingsFlow.map { it.isSidebarEnabled }
+
+    val workerProfileHistory: Flow<List<WorkerProfileHistory>> = dataStore.data.map { prefs ->
+        parseWorkerProfiles(prefs[KEY_WORKER_NAME_HISTORY])
+    }
+
+    suspend fun addWorkerProfileToHistory(name: String, deviceCode: String) {
+        val cleanName = name.trim().replace("\n", " ").replace(PROFILE_DELIMITER, " ")
+        val cleanDevice = deviceCode.trim().replace("\n", " ").replace(PROFILE_DELIMITER, " ")
+        if (cleanName.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = parseWorkerProfiles(prefs[KEY_WORKER_NAME_HISTORY])
+            val updated = (
+                    listOf(WorkerProfileHistory(cleanName, cleanDevice)) +
+                            current.filterNot { it.name.equals(cleanName, ignoreCase = true) }
+                    ).take(15)
+            prefs[KEY_WORKER_NAME_HISTORY] = serializeWorkerProfiles(updated)
+        }
+    }
+
+    suspend fun removeWorkerProfileFromHistory(name: String) {
+        val target = name.trim()
+        dataStore.edit { prefs ->
+            val updated = parseWorkerProfiles(prefs[KEY_WORKER_NAME_HISTORY])
+                .filterNot { it.name.equals(target, ignoreCase = true) }
+            prefs[KEY_WORKER_NAME_HISTORY] = serializeWorkerProfiles(updated)
+        }
+    }
+
+    private fun parseWorkerProfiles(raw: String?): List<WorkerProfileHistory> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { line ->
+                val parts = line.split(PROFILE_DELIMITER, limit = 2)
+                WorkerProfileHistory(
+                    name = parts[0].trim(),
+                    deviceCode = parts.getOrNull(1)?.trim().orEmpty()
+                )
+            }
+            .filter { it.name.isNotEmpty() }
+    }
+
+    private fun serializeWorkerProfiles(list: List<WorkerProfileHistory>): String =
+        list.joinToString("\n") { "${it.name}$PROFILE_DELIMITER${it.deviceCode}" }
 
     suspend fun setActiveMode(mode: AppMode) {
         dataStore.edit { it[KEY_ACTIVE_MODE] = mode.name }
@@ -74,6 +124,7 @@ class AppSettingsPreferences(context: Context) {
     }
 
     companion object {
+        private const val PROFILE_DELIMITER = "||"
         private val KEY_ACTIVE_MODE = stringPreferencesKey("active_mode")
         private val KEY_SIDEBAR_ENABLED = booleanPreferencesKey("sidebar_enabled")
         private val KEY_SIDEBAR_SIDE = stringPreferencesKey("sidebar_side")
@@ -82,5 +133,6 @@ class AppSettingsPreferences(context: Context) {
         private val KEY_SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
         private val KEY_VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_WORKER_NAME_HISTORY = stringPreferencesKey("worker_name_history")
     }
 }

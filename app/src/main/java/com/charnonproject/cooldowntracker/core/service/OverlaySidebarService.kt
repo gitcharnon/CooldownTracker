@@ -327,7 +327,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                                     }
                                     TimerForegroundService.startService(this@OverlaySidebarService)
                                 }
-                            },
+                            }, 
                             onStartTimer = { id ->
                                 serviceScope.launch {
                                     startTimerUseCase(id)
