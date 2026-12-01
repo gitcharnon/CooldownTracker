@@ -86,11 +86,11 @@ fun DashboardScreen(
     onConsumeOpenAddSheet: () -> Unit = {},
     onRequestOverlayPermission: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    onModeChange: (AppMode) -> Unit = {}
+    onModeChange: (AppMode) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(value = false) }
     var editingGroup by remember { mutableStateOf<TimerGroupModel?>(null) }
     var editingTimer by remember { mutableStateOf<CooldownTimerModel?>(null) }
 
@@ -206,9 +206,9 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            items(state.groups, key = { it.group.id }) { groupDetail ->
-                                val isSelected = groupDetail.group.id == state.selectedGroup?.group?.id
-                                val groupColor = parseHexColor(groupDetail.group.colorHex)
+                            items(state.groups, key = { it.group.id }) { (group, _) ->
+                                val isSelected = group.id == state.selectedGroup?.group?.id
+                                val groupColor = parseHexColor(group.colorHex)
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -217,10 +217,10 @@ fun DashboardScreen(
                                         .combinedClickable(
                                             onClick = {
                                                 viewModel.onIntent(
-                                                    DashboardContract.Intent.SelectGroup(groupDetail.group.id)
+                                                    DashboardContract.Intent.SelectGroup(group.id)
                                                 )
                                             },
-                                            onLongClick = { editingGroup = groupDetail.group }
+                                            onLongClick = { editingGroup = group }
                                         )
                                         .padding(top = 10.dp)
                                 ) {
@@ -238,7 +238,7 @@ fun DashboardScreen(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = groupDetail.group.name,
+                                            text = group.name,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = if (isSelected) {
@@ -358,7 +358,7 @@ fun DashboardScreen(
 
         // BottomSheet สร้างคูลดาวน์ใหม่
         val activeGroupId = state.selectedGroup?.group?.id
-        if (state.isAddSheetVisible && activeGroupId != null) {
+        if ((state.isAddSheetVisible) && (activeGroupId != null)) {
             val sheetGroups = remember(state.groups) {
                 state.groups.map { detail ->
                     SheetGroupOption(

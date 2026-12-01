@@ -98,7 +98,7 @@ fun CyberTimerCard(
     onReset: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -109,14 +109,14 @@ fun CyberTimerCard(
     val offsetX = remember(timer.id) { Animatable(0f) }
 
     // สถานะสำหรับเอฟเฟกต์ Cyber Shrink-Out ก่อนลบจริง
-    var isVisible by remember(timer.id) { mutableStateOf(true) }
-    var pendingDelete by remember(timer.id) { mutableStateOf(false) }
+    var isVisible by remember(timer.id) { mutableStateOf(value = true) }
+    var pendingDelete by remember(timer.id) { mutableStateOf(value = false) }
 
     val isCompleted = timer.status == TimerStatus.COMPLETED
 
     // ถ้าการ์ดเปลี่ยนเป็นเสร็จสิ้น ให้ดีดกลับตรงกลางอัตโนมัติ
     LaunchedEffect(isCompleted) {
-        if (isCompleted && offsetX.value != 0f) {
+        if (isCompleted && (offsetX.value != 0f)) {
             offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
         }
     }
@@ -131,7 +131,7 @@ fun CyberTimerCard(
     }
 
     val liveRemaining = remember(timer, nowMillis) {
-        if (timer.status == TimerStatus.RUNNING && timer.targetEndTimeEpoch != null) {
+        if ((timer.status == TimerStatus.RUNNING) && (timer.targetEndTimeEpoch != null)) {
             max(0L, timer.targetEndTimeEpoch - nowMillis)
         } else {
             timer.remainingMillis
@@ -146,7 +146,7 @@ fun CyberTimerCard(
         visible = isVisible,
         exit = shrinkVertically(
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            shrinkTowards = Alignment.CenterVertically
+            shrinkTowards = Alignment.CenterVertically,
         ) + scaleOut(
             animationSpec = tween(durationMillis = 200),
             targetScale = 0.90f
@@ -200,7 +200,7 @@ fun CyberTimerCard(
                             color = CyberColors.Crimson,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                         )
                     }
                 }
@@ -224,7 +224,7 @@ fun CyberTimerCard(
             Surface(
                 shape = cardShape,
                 tonalElevation = 2.dp,
-                shadowElevation = if (timer.status == TimerStatus.RUNNING || isCompleted) 4.dp else 1.dp,
+                shadowElevation = if ((timer.status == TimerStatus.RUNNING) || isCompleted) 4.dp else 1.dp,
                 border = BorderStroke(
                     width = if (isCompleted) 1.5.dp else 1.dp,
                     color = borderColor
@@ -244,32 +244,31 @@ fun CyberTimerCard(
                                         onDragEnd = {
                                             scope.launch {
                                                 val target = when {
-                                                    offsetX.value > revealEditPx * 0.45f -> revealEditPx
-                                                    offsetX.value < -revealDeletePx * 0.45f -> -revealDeletePx
+                                                    (offsetX.value > (revealEditPx * 0.45f)) -> revealEditPx
+                                                    (offsetX.value < (-revealDeletePx * 0.45f)) -> -revealDeletePx
                                                     else -> 0f
                                                 }
                                                 offsetX.animateTo(
                                                     targetValue = target,
                                                     animationSpec = spring(
                                                         dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = Spring.StiffnessMedium
+                                                        stiffness = Spring.StiffnessMedium,
                                                     )
                                                 )
                                             }
                                         },
                                         onDragCancel = {
                                             scope.launch { offsetX.animateTo(0f, spring()) }
-                                        },
-                                        onHorizontalDrag = { _, dragAmount ->
+                                        }
+                                    ) { _, dragAmount ->
                                             scope.launch {
                                                 val newOffset = (offsetX.value + dragAmount)
                                                     .coerceIn(-revealDeletePx, revealEditPx)
                                                 offsetX.snapTo(newOffset)
                                             }
                                         }
-                                    )
                                 }
-                        } else Modifier
+                        } else Modifier,
                     )
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -374,7 +373,7 @@ fun CyberTimerCard(
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = "รีเซ็ต",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -400,7 +399,7 @@ private fun CompletedCyberOverlay(
     title: String,
     onRestart: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     // เอฟเฟกต์ชีพจรเรืองแสงเบาๆ สไตล์ Cyber HUD
     val infiniteTransition = rememberInfiniteTransition(label = "cyberPulse")
@@ -409,9 +408,9 @@ private fun CompletedCyberOverlay(
         targetValue = 0.42f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "glowAlpha"
+        label = "glowAlpha",
     )
 
     Box(
@@ -432,7 +431,7 @@ private fun CompletedCyberOverlay(
                         CyberColors.Cyan.copy(alpha = glowAlpha + 0.35f)
                     )
                 ),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(16.dp),
             )
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
@@ -448,7 +447,7 @@ private fun CompletedCyberOverlay(
                 // ป้ายสถานะเรืองแสง
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -482,7 +481,7 @@ private fun CompletedCyberOverlay(
             // ปุ่มรีสตาร์ท (↻) + ปุ่มปิดงาน (✕)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilledIconButton(
                     onClick = onRestart,
@@ -491,11 +490,11 @@ private fun CompletedCyberOverlay(
                         contentColor = Color(0xFF042F2E)
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
-                        contentDescription = "เริ่มรอบใหม่"
+                        contentDescription = "เริ่มรอบใหม่",
                     )
                 }
 
@@ -508,7 +507,7 @@ private fun CompletedCyberOverlay(
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -534,7 +533,7 @@ private fun CyberTimerCardPreview() {
             status = TimerStatus.COMPLETED,
             totalDurationMillis = 30 * 60 * 1000L,
             remainingMillis = 0L,
-            targetEndTimeEpoch = null
+            targetEndTimeEpoch = null,
         ),
         CooldownTimerModel(
             id = 2L,
@@ -543,8 +542,8 @@ private fun CyberTimerCardPreview() {
             status = TimerStatus.RUNNING,
             totalDurationMillis = 60 * 60 * 1000L,
             remainingMillis = 42 * 60 * 1000L,
-            targetEndTimeEpoch = now + 42 * 60 * 1000L,
-            isAutoRepeat = true
+            targetEndTimeEpoch = now + (42 * 60 * 1000L),
+            isAutoRepeat = true,
         ),
         CooldownTimerModel(
             id = 3L,
@@ -553,7 +552,7 @@ private fun CyberTimerCardPreview() {
             status = TimerStatus.PAUSED,
             totalDurationMillis = 45 * 60 * 1000L,
             remainingMillis = 15 * 60 * 1000L,
-            targetEndTimeEpoch = null
+            targetEndTimeEpoch = null,
         )
     )
 
