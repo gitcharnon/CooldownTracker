@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.data.mapper
 
 import com.charnonproject.cooldowntracker.data.local.CooldownTimer
@@ -7,13 +12,6 @@ import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
 import com.charnonproject.cooldowntracker.domain.model.TimerGroupModel
 import com.charnonproject.cooldowntracker.domain.model.TimerPresetModel
 
-/**
- * Project: CooldownTracker
- * File: TimerMappers
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 2:47 AM
- * * Update Logs:
- */
 fun TimerGroup.toDomain(): TimerGroupModel = TimerGroupModel(
     id = id,
     name = name,

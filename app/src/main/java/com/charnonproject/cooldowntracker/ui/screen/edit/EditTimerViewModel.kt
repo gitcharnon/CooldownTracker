@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.edit
 
 import androidx.lifecycle.ViewModel
@@ -14,15 +19,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/**
- * Project: CooldownTracker
- * File: EditTimerViewModel
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:17 AM
- * * Update Logs:
- */
-
-
 class EditTimerViewModel(
     private val repository: TimerRepository
 ) : ViewModel() {
@@ -38,21 +34,27 @@ class EditTimerViewModel(
             is EditTimerContract.Intent.ChangeTitle -> {
                 _state.update { it.copy(title = intent.text, titleError = null) }
             }
+
             is EditTimerContract.Intent.ChangeHours -> {
                 _state.update { it.copy(hours = intent.value.filter(Char::isDigit).take(2)) }
             }
+
             is EditTimerContract.Intent.ChangeMinutes -> {
                 _state.update { it.copy(minutes = intent.value.filter(Char::isDigit).take(2)) }
             }
+
             is EditTimerContract.Intent.ChangeSeconds -> {
                 _state.update { it.copy(seconds = intent.value.filter(Char::isDigit).take(2)) }
             }
+
             EditTimerContract.Intent.ToggleAutoRepeat -> {
                 _state.update { it.copy(isAutoRepeat = !it.isAutoRepeat) }
             }
+
             EditTimerContract.Intent.ToggleSaveAsPreset -> {
                 _state.update { it.copy(saveAsPreset = !it.saveAsPreset) }
             }
+
             is EditTimerContract.Intent.SubmitSave -> saveTimer(intent.groupId)
         }
     }

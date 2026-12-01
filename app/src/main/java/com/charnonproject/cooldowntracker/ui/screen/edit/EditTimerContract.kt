@@ -1,12 +1,9 @@
-package com.charnonproject.cooldowntracker.ui.screen.edit
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: EditTimerContract
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:17 AM
- * * Update Logs:
  */
+
+package com.charnonproject.cooldowntracker.ui.screen.edit
 
 interface EditTimerContract {
 

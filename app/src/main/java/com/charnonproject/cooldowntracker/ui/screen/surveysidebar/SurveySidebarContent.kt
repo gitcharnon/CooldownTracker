@@ -1,18 +1,51 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.surveysidebar
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.charnonproject.cooldowntracker.core.service.ScreenCaptureBus
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
@@ -33,7 +67,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
 import com.charnonproject.cooldowntracker.ui.screen.ocr.ScreenCaptureActivity
-import com.charnonproject.cooldowntracker.ui.screen.ocr.ScreenCaptureBus
+import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import java.text.SimpleDateFormat
@@ -41,11 +75,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
-
-private val HudBg = Color(0xF50B1120)
-private val HudTeal = Color(0xFF14B8A6)
-private val HudNeon = Color(0xFF5EEAD4)
-private val HudAmber = Color(0xFFF59E0B)
 
 @Composable
 fun SurveySidebarContent(
@@ -108,10 +137,10 @@ fun SurveySidebarContent(
         val isDue = remaining == 0L
         val hasOngoingEvent = ongoingByType.isNotEmpty()
         val handleColor = when {
-            isDue -> HudAmber
+            isDue -> CyberColors.Amber
             hasOngoingEvent -> Color(0xFFB45309)
-            session != null -> Color(0xFF0F766E)
-            else -> Color(0xFF1E293B)
+            session != null -> CyberColors.TealDark
+            else -> CyberColors.HudSurface
         }
         val handleText = when {
             session == null -> "📊"
@@ -126,6 +155,7 @@ fun SurveySidebarContent(
                     "📊 ${mins}น."
                 }
             }
+
             else -> "✓ ครบ"
         }
 
@@ -156,8 +186,8 @@ fun SurveySidebarContent(
     // 2. หน้าต่าง HUD ตอนกางออก
     Surface(
         shape = panelShape,
-        color = HudBg,
-        border = BorderStroke(1.dp, HudTeal.copy(alpha = 0.55f)),
+        color = CyberColors.HudBg,
+        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.55f)),
         tonalElevation = 8.dp,
         modifier = Modifier
             .width(304.dp)
@@ -178,7 +208,12 @@ fun SurveySidebarContent(
                     },
                     modifier = Modifier.size(30.dp)
                 ) {
-                    Text("⛶", color = HudNeon, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "⛶",
+                        color = CyberColors.Neon,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Spacer(Modifier.width(4.dp))
@@ -206,7 +241,12 @@ fun SurveySidebarContent(
                     },
                     modifier = Modifier.size(30.dp)
                 ) {
-                    Text("−", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "−",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -221,7 +261,7 @@ fun SurveySidebarContent(
                     ) {
                         Text(
                             text = "ยังไม่ได้เริ่มผลัดในโหมด Field Survey",
-                            color = Color(0xFF94A3B8),
+                            color = CyberColors.HudMutedText,
                             style = MaterialTheme.typography.bodySmall
                         )
                         Button(
@@ -229,7 +269,7 @@ fun SurveySidebarContent(
                                 isExpanded = false
                                 onOpenApp()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("เปิดแอปเพื่อตั้งค่าผลัด", color = Color.White)
@@ -270,8 +310,13 @@ fun SurveySidebarContent(
                             val isDue = remaining == 0L
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isDue) HudAmber.copy(alpha = 0.2f) else HudTeal.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, if (isDue) HudAmber else HudTeal.copy(alpha = 0.55f)),
+                                color = if (isDue) CyberColors.Amber.copy(alpha = 0.2f) else CyberColors.Teal.copy(
+                                    alpha = 0.16f
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isDue) CyberColors.Amber else CyberColors.Teal.copy(alpha = 0.55f)
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -292,13 +337,13 @@ fun SurveySidebarContent(
                                             )
                                             Text(
                                                 text = "รอบ ${timeFmt.format(Date(nextPending.scheduledEpoch))}",
-                                                color = Color(0xFF94A3B8),
+                                                color = CyberColors.HudMutedText,
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                         }
                                         Text(
                                             text = formatDuration(remaining),
-                                            color = if (isDue) HudAmber else HudNeon,
+                                            color = if (isDue) CyberColors.Amber else CyberColors.Neon,
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontFamily = FontFamily.Monospace
                                             ),
@@ -309,22 +354,31 @@ fun SurveySidebarContent(
                                     Button(
                                         onClick = { isQuickLogMode = true },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (isDue) HudAmber else HudTeal
+                                            containerColor = if (isDue) CyberColors.Amber else CyberColors.Teal
                                         ),
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(vertical = 6.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Spacer(Modifier.width(6.dp))
-                                        Text("ลงยอดรอบนี้", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(
+                                            "ลงยอดรอบนี้",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
                                     }
                                 }
                             }
                         } else {
                             Text(
                                 text = "✓ ลงยอดครบทุกชั่วโมงในผลัดแล้ว",
-                                color = HudNeon,
+                                color = CyberColors.Neon,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -333,7 +387,7 @@ fun SurveySidebarContent(
                         // ข. ปุ่ม Toggle เหตุการณ์เรียลไทม์ (แถว 48–53)
                         Text(
                             text = "เหตุการณ์เรียลไทม์ (แตะเปิด / แตะปิด)",
-                            color = Color(0xFF94A3B8),
+                            color = CyberColors.HudMutedText,
                             style = MaterialTheme.typography.labelSmall
                         )
 
@@ -350,20 +404,25 @@ fun SurveySidebarContent(
                                         Surface(
                                             onClick = { onToggleRealtimeEvent(type) },
                                             shape = RoundedCornerShape(8.dp),
-                                            color = if (isOn) HudAmber.copy(alpha = 0.28f) else Color(0xFF1E293B),
+                                            color = if (isOn) CyberColors.Amber.copy(alpha = 0.28f) else CyberColors.HudSurface,
                                             border = BorderStroke(
                                                 width = 1.dp,
-                                                color = if (isOn) HudAmber else Color.White.copy(alpha = 0.14f)
+                                                color = if (isOn) CyberColors.Amber else Color.White.copy(
+                                                    alpha = 0.14f
+                                                )
                                             ),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                                modifier = Modifier.padding(
+                                                    horizontal = 8.dp,
+                                                    vertical = 7.dp
+                                                ),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 Text(
                                                     text = "${type.emoji} ${type.label}",
-                                                    color = if (isOn) HudAmber else Color.White,
+                                                    color = if (isOn) CyberColors.Amber else Color.White,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
                                                     maxLines = 1
@@ -383,17 +442,23 @@ fun SurveySidebarContent(
                                         Surface(
                                             onClick = { isSpecialNoteMode = true },
                                             shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF1E293B),
-                                            border = BorderStroke(1.dp, HudNeon.copy(alpha = 0.35f)),
+                                            color = CyberColors.HudSurface,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                CyberColors.Neon.copy(alpha = 0.35f)
+                                            ),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Box(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                                modifier = Modifier.padding(
+                                                    horizontal = 8.dp,
+                                                    vertical = 7.dp
+                                                ),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
                                                     text = "⚡ พิเศษ",
-                                                    color = HudNeon,
+                                                    color = CyberColors.Neon,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Medium
                                                 )
@@ -436,16 +501,19 @@ private fun SidebarQuickGridForm(
                             res.peopleCount?.let { p1 = it.toString() }
                             res.vehicleCount?.let { v1 = it.toString() }
                         }
+
                         2 -> {
                             res.peopleCount?.let { p2 = it.toString() }
                             res.vehicleCount?.let { v2 = it.toString() }
                         }
+
                         3 -> {
                             res.peopleCount?.let { p3 = it.toString() }
                             res.vehicleCount?.let { v3 = it.toString() }
                         }
                     }
-                    ocrMsg = "✓ อ่านได้: คน ${res.peopleCount ?: "-"} · รถ ${res.vehicleCount ?: "-"}"
+                    ocrMsg =
+                        "✓ อ่านได้: คน ${res.peopleCount ?: "-"} · รถ ${res.vehicleCount ?: "-"}"
                 } else {
                     ocrMsg = "ไม่พบเลข 5 หลัก ลองกรอกเอง"
                 }
@@ -461,7 +529,7 @@ private fun SidebarQuickGridForm(
     ) {
         Text(
             text = "วันที่${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
-            color = HudNeon,
+            color = CyberColors.Neon,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold
         )
@@ -480,19 +548,27 @@ private fun SidebarQuickGridForm(
         ocrMsg?.let { msg ->
             Text(
                 text = msg,
-                color = if (msg.startsWith("✓")) HudNeon else HudAmber,
+                color = if (msg.startsWith("✓")) CyberColors.Neon else CyberColors.Amber,
                 style = MaterialTheme.typography.labelSmall
             )
         }
 
-        Text("คนผ่าน (ช่อง 1 / 2 / 3)", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.labelSmall)
+        Text(
+            "คนผ่าน (ช่อง 1 / 2 / 3)",
+            color = Color(0xFFCBD5E1),
+            style = MaterialTheme.typography.labelSmall
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SidebarNumField(p1, { p1 = it }, "1", defaultRole.columnIndex == 1, Modifier.weight(1f))
             SidebarNumField(p2, { p2 = it }, "2", defaultRole.columnIndex == 2, Modifier.weight(1f))
             SidebarNumField(p3, { p3 = it }, "3", defaultRole.columnIndex == 3, Modifier.weight(1f))
         }
 
-        Text("รถผ่าน (ช่อง 1 / 2 / 3)", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.labelSmall)
+        Text(
+            "รถผ่าน (ช่อง 1 / 2 / 3)",
+            color = Color(0xFFCBD5E1),
+            style = MaterialTheme.typography.labelSmall
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SidebarNumField(v1, { v1 = it }, "1", defaultRole.columnIndex == 1, Modifier.weight(1f))
             SidebarNumField(v2, { v2 = it }, "2", defaultRole.columnIndex == 2, Modifier.weight(1f))
@@ -508,9 +584,12 @@ private fun SidebarQuickGridForm(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Text("ยกเลิก", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                Text("ยกเลิก", color = CyberColors.HudMutedText, fontSize = 12.sp)
             }
             Button(
                 onClick = {
@@ -520,7 +599,7 @@ private fun SidebarQuickGridForm(
                         remark
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
+                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
                 modifier = Modifier.weight(1f)
             ) {
                 Text("บันทึก", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -562,13 +641,16 @@ private fun SidebarSpecialNoteForm(
             colors = sidebarFieldColors(true),
             modifier = Modifier.fillMaxWidth()
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Text("ยกเลิก", color = Color(0xFF94A3B8))
+                Text("ยกเลิก", color = CyberColors.HudMutedText)
             }
             Button(
                 onClick = { if (note.isNotBlank()) onSave(note) },
-                colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
+                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
                 modifier = Modifier.weight(1f)
             ) {
                 Text("บันทึก", color = Color.White)
@@ -581,8 +663,8 @@ private fun SidebarSpecialNoteForm(
 private fun sidebarFieldColors(highlighted: Boolean) = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Color.White,
     unfocusedTextColor = Color.White,
-    focusedBorderColor = HudNeon,
-    unfocusedBorderColor = if (highlighted) HudTeal else Color(0xFF475569),
-    focusedLabelColor = HudNeon,
-    unfocusedLabelColor = if (highlighted) HudNeon else Color(0xFF94A3B8)
+    focusedBorderColor = CyberColors.Neon,
+    unfocusedBorderColor = if (highlighted) CyberColors.Teal else Color(0xFF475569),
+    focusedLabelColor = CyberColors.Neon,
+    unfocusedLabelColor = if (highlighted) CyberColors.Neon else CyberColors.HudMutedText
 )

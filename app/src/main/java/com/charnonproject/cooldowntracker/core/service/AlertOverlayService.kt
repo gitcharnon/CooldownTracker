@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.core.service
 
 import android.app.Service
@@ -6,25 +11,40 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.media.Ringtone
 import android.media.RingtoneManager
-import android.net.Uri
-import android.os.Build
 import android.os.IBinder
 import android.os.VibrationEffect
-import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -35,6 +55,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -50,20 +71,20 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var composeView: ComposeView? = null
     private var ringtone: Ringtone? = null
 
-    private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
 
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val lifecycle: Lifecycle
+        field = LifecycleRegistry(this)
     override val savedStateRegistry: SavedStateRegistry
         get() = savedStateRegistryController.savedStateRegistry
 
     override fun onCreate() {
         super.onCreate()
         savedStateRegistryController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -102,7 +123,7 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     ) {
         if (enableSound) {
             runCatching {
-                val uri = soundUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                val uri = soundUri?.takeIf { it.isNotBlank() }?.toUri()
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ringtone?.stop()
@@ -112,13 +133,14 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
         if (enableVibration) {
             runCatching {
-                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                }
-                vibrator.vibrate(VibrationEffect.createOneShot(450L, VibrationEffect.DEFAULT_AMPLITUDE))
+                val vibrator =
+                    (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+                vibrator.vibrate(
+                    VibrationEffect.createOneShot(
+                        450L,
+                        VibrationEffect.DEFAULT_AMPLITUDE
+                    )
+                )
             }
         }
     }
@@ -185,7 +207,7 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "⏰ ครบเวลาคูลดาวน์แล้ว!",
-                                            color = Color(0xFF5EEAD4),
+                                            color = CyberColors.Neon,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -206,7 +228,11 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                             ringtone?.stop()
                                             stopSelf()
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(
+                                                0xFF0D9488
+                                            )
+                                        ),
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Text(
@@ -220,8 +246,8 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                 if (isAutoDismiss) {
                                     LinearProgressIndicator(
                                         progress = { progress },
-                                        color = Color(0xFF5EEAD4),
-                                        trackColor = Color(0xFF1E293B),
+                                        color = CyberColors.Neon,
+                                        trackColor = CyberColors.HudSurface,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(4.dp)
@@ -245,7 +271,7 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     override fun onDestroy() {
         ringtone?.stop()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         removePopupView()
         super.onDestroy()
     }

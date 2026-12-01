@@ -1,9 +1,14 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -11,21 +16,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
-import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.DashboardScreen
 import com.charnonproject.cooldowntracker.ui.screen.settings.SettingsScreen
 import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardScreen
@@ -37,15 +39,9 @@ class MainActivity : ComponentActivity() {
     private val settingsPreferences: AppSettingsPreferences by inject()
     private var openAddSheetTrigger by mutableStateOf(false)
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isPhone = resources.configuration.smallestScreenWidthDp < 600
-        requestedOrientation = if (isPhone) {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-        }
+        applyAdaptiveOrientation()
         handleIncomingIntent(intent)
 
         setContent {
@@ -59,9 +55,7 @@ class MainActivity : ComponentActivity() {
                     onResult = {}
                 )
                 LaunchedEffect(Unit) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
 
                 var showSettings by remember { mutableStateOf(false) }
@@ -87,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         BackHandler { showSettings = false }
                         SettingsScreen(onBack = { showSettings = false })
                     }
+
                     settings.activeMode == AppMode.COOLDOWN -> {
                         DashboardScreen(
                             openAddSheetOnLaunch = openAddSheetTrigger,
@@ -96,6 +91,7 @@ class MainActivity : ComponentActivity() {
                             onRequestOverlayPermission = onRequestOverlayPermission
                         )
                     }
+
                     settings.activeMode == AppMode.TRAFFIC_SURVEY -> {
                         SurveyDashboardScreen(
                             onModeChange = onModeChange,
@@ -111,6 +107,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    @SuppressLint("SourceLockedOrientationActivity")
+    private fun applyAdaptiveOrientation() {
+        val isPhone = resources.configuration.smallestScreenWidthDp < 600
+        requestedOrientation = if (isPhone) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

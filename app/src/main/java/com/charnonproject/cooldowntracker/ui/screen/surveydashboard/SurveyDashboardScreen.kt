@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
 import android.content.Context
@@ -10,37 +15,65 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
-import com.charnonproject.cooldowntracker.domain.SurveyOcrProcessor
+import com.charnonproject.cooldowntracker.data.ocr.SurveyOcrProcessor
 import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
@@ -52,10 +85,8 @@ import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
 import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,13 +113,11 @@ fun SurveyDashboardScreen(
     val shareForEndLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
-        // พอกลับมาจากหน้าแชร์ LINE ค่อยถามยืนยันว่าส่งเรียบร้อยแล้วใช่ไหม
         if (pendingConfirmEndUri != null) {
             showPostShareEndDialog = true
         }
     }
 
-    // สำหรับเลือกไฟล์ .xlsx ระหว่างผลัดที่เปิดอยู่
     val attachTemplateLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -108,7 +137,9 @@ fun SurveyDashboardScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
-            viewModel.onIntent(SurveyDashboardContract.Intent.AttachTemplateFile(uri.toString(), fileName))
+            viewModel.onIntent(
+                SurveyDashboardContract.Intent.AttachTemplateFile(uri.toString(), fileName)
+            )
         }
     }
 
@@ -123,7 +154,7 @@ fun SurveyDashboardScreen(
                 is SurveyDashboardContract.Effect.OpenExcelUri -> {
                     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(
-                            Uri.parse(effect.uriString),
+                            effect.uriString.toUri(),
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         )
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -142,18 +173,22 @@ fun SurveyDashboardScreen(
                     pendingConfirmEndUri = effect.uriString
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        putExtra(Intent.EXTRA_STREAM, Uri.parse(effect.uriString))
+                        putExtra(Intent.EXTRA_STREAM, effect.uriString.toUri())
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    shareForEndLauncher.launch(Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)"))
+                    shareForEndLauncher.launch(
+                        Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)")
+                    )
                 }
                 is SurveyDashboardContract.Effect.ShareExcelUri -> {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        putExtra(Intent.EXTRA_STREAM, Uri.parse(effect.uriString))
+                        putExtra(Intent.EXTRA_STREAM, effect.uriString.toUri())
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)"))
+                    context.startActivity(
+                        Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)")
+                    )
                 }
             }
         }
@@ -242,7 +277,6 @@ fun SurveyDashboardScreen(
         }
     }
 
-    // Dialog กรอกยอด + OCR กล้อง/แกลเลอรี
     val activeRole = state.activeSession?.defaultRole ?: SurveyRole.ROLE_12H
     editingRecord?.let { record ->
         HourlyGridEntryDialog(
@@ -354,8 +388,9 @@ fun SurveyDashboardScreen(
                             showPostShareEndDialog = false
                             pendingConfirmEndUri?.let { uriStr ->
                                 val retryIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                                    putExtra(Intent.EXTRA_STREAM, Uri.parse(uriStr))
+                                    type =
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    putExtra(Intent.EXTRA_STREAM, uriStr.toUri())
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 shareForEndLauncher.launch(
@@ -470,7 +505,8 @@ private fun ActiveShiftView(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = session.templateFileName ?: "ยังไม่ผูกไฟล์ .xlsx (แตะเพื่อเลือกจากเครื่อง/LINE)",
+                            text = session.templateFileName
+                                ?: "ยังไม่ผูกไฟล์ .xlsx (แตะเพื่อเลือกจากเครื่อง/LINE)",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -478,7 +514,6 @@ private fun ActiveShiftView(
                         )
                     }
 
-                    // ปุ่มเปิดดูไฟล์ใน Sheets/Excel + ปุ่มส่งต่อไฟล์ (LINE)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -488,7 +523,10 @@ private fun ActiveShiftView(
                             onClick = onOpenExcel,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (isExporting) "กำลังเตรียม..." else "เปิดดูไฟล์", fontSize = 12.sp)
+                            Text(
+                                if (isExporting) "กำลังเตรียม..." else "เปิดดูไฟล์",
+                                fontSize = 12.sp
+                            )
                         }
                         Button(
                             enabled = !isExporting,
@@ -503,7 +541,7 @@ private fun ActiveShiftView(
             }
         }
 
-        // 2. การ์ดนับถอยหลังรอบถัดไป + ปุ่มลงยอด (และปุ่มต่อเวลา/จบงานเมื่อลงครบทุกชั่วโมง)
+        // 2. การ์ดนับถอยหลังรอบถัดไป + ปุ่มลงยอด
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -532,8 +570,11 @@ private fun ActiveShiftView(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (isDue) "ถึงเวลาลงยอดแล้ว! (${timeFmt.format(Date(nextPending.scheduledEpoch))})"
-                                    else "เป้าหมาย ${timeFmt.format(Date(nextPending.scheduledEpoch))} · เสร็จแล้ว $recordedCount/${records.size}",
+                                    text = if (isDue) {
+                                        "ถึงเวลาลงยอดแล้ว! (${timeFmt.format(Date(nextPending.scheduledEpoch))})"
+                                    } else {
+                                        "เป้าหมาย ${timeFmt.format(Date(nextPending.scheduledEpoch))} · เสร็จแล้ว $recordedCount/${records.size}"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -556,7 +597,11 @@ private fun ActiveShiftView(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text("ลงยอดรอบนี้", fontWeight = FontWeight.Bold)
                         }
@@ -653,7 +698,7 @@ private fun ActiveShiftView(
             }
         }
 
-        // 4. รายการรอบทั้งหมดในผลัด (แตะเพื่อลงยอด/แก้ไข)
+        // 4. รายการรอบทั้งหมดในผลัด
         item {
             Text(
                 text = "ตารางยอดในผลัดนี้ (แตะเพื่อลงยอดหรือแก้ไข)",
@@ -664,12 +709,16 @@ private fun ActiveShiftView(
         }
 
         items(records, key = { it.id }) { record ->
-            val peopleSummary = listOf(record.peopleCol1, record.peopleCol2, record.peopleCol3)
-                .map { it?.toString() ?: "-" }
-                .joinToString(" / ")
-            val vehicleSummary = listOf(record.vehicleCol1, record.vehicleCol2, record.vehicleCol3)
-                .map { it?.toString() ?: "-" }
-                .joinToString(" / ")
+            val peopleSummary = listOf(
+                record.peopleCol1,
+                record.peopleCol2,
+                record.peopleCol3
+            ).joinToString(" / ") { it?.toString() ?: "-" }
+            val vehicleSummary = listOf(
+                record.vehicleCol1,
+                record.vehicleCol2,
+                record.vehicleCol3
+            ).joinToString(" / ") { it?.toString() ?: "-" }
             val hasAnyValue = listOf(
                 record.peopleCol1, record.peopleCol2, record.peopleCol3,
                 record.vehicleCol1, record.vehicleCol2, record.vehicleCol3
@@ -755,284 +804,13 @@ private fun ActiveShiftView(
     }
 }
 
-@Composable
-private fun HourlyGridEntryDialog(
-    record: SurveyRecordModel,
-    defaultRole: SurveyRole,
-    ocrProcessor: SurveyOcrProcessor,
-    onDismiss: () -> Unit,
-    onSave: (Int?, Int?, Int?, Int?, Int?, Int?, String?) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var p1 by remember { mutableStateOf(record.peopleCol1?.toString().orEmpty()) }
-    var p2 by remember { mutableStateOf(record.peopleCol2?.toString().orEmpty()) }
-    var p3 by remember { mutableStateOf(record.peopleCol3?.toString().orEmpty()) }
-    var v1 by remember { mutableStateOf(record.vehicleCol1?.toString().orEmpty()) }
-    var v2 by remember { mutableStateOf(record.vehicleCol2?.toString().orEmpty()) }
-    var v3 by remember { mutableStateOf(record.vehicleCol3?.toString().orEmpty()) }
-    var remark by remember { mutableStateOf(record.remark.orEmpty()) }
-
-    var ocrTargetCol by remember { mutableStateOf(defaultRole.columnIndex) }
-    var isScanning by remember { mutableStateOf(false) }
-    var ocrStatusText by remember { mutableStateOf<String?>(null) }
-    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
-
-    fun applyOcrUri(uri: Uri) {
-        scope.launch {
-            isScanning = true
-            ocrStatusText = "กำลังอ่านตัวเลขจากภาพ..."
-            val result = ocrProcessor.extractFromUri(uri)
-            isScanning = false
-            result.onSuccess { res ->
-                if (!res.hasAnyValue) {
-                    ocrStatusText = "ไม่พบตัวเลข 5 หลักในภาพ ลองถ่ายให้ชัดขึ้นหรือกรอกเอง"
-                } else {
-                    when (ocrTargetCol) {
-                        1 -> {
-                            res.peopleCount?.let { p1 = it.toString() }
-                            res.vehicleCount?.let { v1 = it.toString() }
-                        }
-                        2 -> {
-                            res.peopleCount?.let { p2 = it.toString() }
-                            res.vehicleCount?.let { v2 = it.toString() }
-                        }
-                        3 -> {
-                            res.peopleCount?.let { p3 = it.toString() }
-                            res.vehicleCount?.let { v3 = it.toString() }
-                        }
-                    }
-                    ocrStatusText = "✓ อ่านลงช่อง $ocrTargetCol แล้ว: คน=${res.peopleCount ?: "-"} · รถ=${res.vehicleCount ?: "-"} (ตรวจก่อนบันทึก)"
-                }
-            }.onFailure { err ->
-                ocrStatusText = "อ่านภาพไม่สำเร็จ: ${err.message}"
-            }
-        }
-    }
-
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = pendingPhotoUri
-        if (success && uri != null) {
-            applyOcrUri(uri)
-        }
-    }
-
-    val pickImageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) applyOcrUri(uri)
-    }
-
-    val quickRemarks = listOf("เข้าห้องน้ำ", "ฝนตก", "ตลาดนัด", "ทำถนน")
-    val cells = remember(record) {
-        SurveyCellMapper.mapHourlyRowCells(record.dayNumber, record.shiftType, record.hourIndex)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text(
-                    text = "ลงยอด วันที่ ${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "เว้นว่างช่องที่ไม่ได้กรอก (ไม่เขียน 0 ทับสูตร)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState())
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text("OCR ลง:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            listOf(1, 2, 3).forEach { col ->
-                                FilterChip(
-                                    selected = ocrTargetCol == col,
-                                    onClick = { ocrTargetCol = col },
-                                    label = { Text("ช่อง $col", fontSize = 11.sp) }
-                                )
-                            }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            FilledTonalButton(
-                                enabled = !isScanning,
-                                onClick = {
-                                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-                                    val photoFile = File(dir, "ocr_capture_${System.currentTimeMillis()}.jpg")
-                                    val uri = FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.fileprovider",
-                                        photoFile
-                                    )
-                                    pendingPhotoUri = uri
-                                    takePictureLauncher.launch(uri)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("📷 ถ่ายส่องเลข", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                enabled = !isScanning,
-                                onClick = { pickImageLauncher.launch("image/*") },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("🖼️ เลือกรูป", fontSize = 12.sp)
-                            }
-                        }
-
-                        ocrStatusText?.let { status ->
-                            Text(
-                                text = status,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (status.startsWith("✓")) CyberColors.Teal else CyberColors.Amber
-                            )
-                        }
-                    }
-                }
-
-                Text("คนผ่าน (${cells.peopleCol1Cell}–${cells.peopleCol3Cell})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GridNumberField(p1, { p1 = it }, "ช่อง 1", ocrTargetCol == 1, Modifier.weight(1f))
-                    GridNumberField(p2, { p2 = it }, "ช่อง 2", ocrTargetCol == 2, Modifier.weight(1f))
-                    GridNumberField(p3, { p3 = it }, "ช่อง 3", ocrTargetCol == 3, Modifier.weight(1f))
-                }
-
-                Text("รถผ่าน (${cells.vehicleCol1Cell}–${cells.vehicleCol3Cell})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GridNumberField(v1, { v1 = it }, "ช่อง 1", ocrTargetCol == 1, Modifier.weight(1f))
-                    GridNumberField(v2, { v2 = it }, "ช่อง 2", ocrTargetCol == 2, Modifier.weight(1f))
-                    GridNumberField(v3, { v3 = it }, "ช่อง 3", ocrTargetCol == 3, Modifier.weight(1f))
-                }
-
-                OutlinedTextField(
-                    value = remark,
-                    onValueChange = { remark = it },
-                    label = { Text("หมายเหตุ (${cells.remarkCell})") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(quickRemarks) { chip ->
-                        AssistChip(
-                            onClick = {
-                                remark = if (remark.isBlank()) chip else "$remark, $chip"
-                            },
-                            label = { Text(chip, fontSize = 11.sp) }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(
-                        p1.toIntOrNull(), p2.toIntOrNull(), p3.toIntOrNull(),
-                        v1.toIntOrNull(), v2.toIntOrNull(), v3.toIntOrNull(),
-                        remark
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal)
-            ) {
-                Text("บันทึกยอด")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ยกเลิก") }
-        }
-    )
-}
-
-@Composable
-private fun GridNumberField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    isHighlighted: Boolean,
-    modifier: Modifier = Modifier
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onValueChange(it.filter(Char::isDigit).take(6)) },
-        label = { Text(label, fontSize = 11.sp) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        colors = if (isHighlighted) {
-            OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = CyberColors.Teal,
-                focusedBorderColor = CyberColors.Teal,
-                unfocusedLabelColor = CyberColors.Teal,
-                focusedLabelColor = CyberColors.Teal
-            )
-        } else {
-            OutlinedTextFieldDefaults.colors()
-        },
-        modifier = modifier
-    )
-}
-
-@Composable
-private fun SpecialEventDialog(
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var note by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("บันทึกเหตุการณ์พิเศษ (แถว 53)") },
-        text = {
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text("รายละเอียดเหตุการณ์") },
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            Button(onClick = { if (note.isNotBlank()) onSave(note) }) { Text("บันทึก") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ยกเลิก") }
-        }
-    )
-}
-
 private fun resolveDisplayName(context: Context, uri: Uri): String {
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) {
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) return cursor.getString(idx) ?: "report.xlsx"
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return cursor.getString(idx) ?: "report.xlsx"
+            }
         }
-    }
     return uri.lastPathSegment?.substringAfterLast('/') ?: "report.xlsx"
 }

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel

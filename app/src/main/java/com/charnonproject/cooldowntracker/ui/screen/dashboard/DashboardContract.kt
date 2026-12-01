@@ -1,16 +1,12 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.dashboard
 
 import com.charnonproject.cooldowntracker.domain.model.TimerGroupModel
 import com.charnonproject.cooldowntracker.domain.model.TimerGroupWithDetails
-
-/**
- * Project: CooldownTracker
- * File: DashboardContract
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:15 AM
- * * Update Logs:
- */
-
 
 interface DashboardContract {
 
@@ -32,8 +28,17 @@ interface DashboardContract {
         data class StartTimer(val timerId: Long) : Intent
         data class PauseTimer(val timerId: Long) : Intent
         data class ResetTimer(val timerId: Long) : Intent
+        data class UpdateTimer(
+            val timerId: Long,
+            val title: String,
+            val totalDurationMillis: Long,
+            val isAutoRepeat: Boolean
+        ) : Intent
+
         data class DeleteTimer(val timerId: Long) : Intent
-        data class CreatePreset(val groupId: Long, val title: String, val durationMillis: Long) : Intent
+        data class CreatePreset(val groupId: Long, val title: String, val durationMillis: Long) :
+            Intent
+
         data class DeletePresets(val presetIds: Set<Long>) : Intent
         data class LaunchPreset(val presetId: Long) : Intent
         data class CreateQuickGroup(val name: String, val colorHex: String) : Intent

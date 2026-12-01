@@ -1,13 +1,11 @@
-package com.charnonproject.cooldowntracker.ui.screen.dashboard
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: TimerCardItem
- * * Description: [...]
- * * Created by lakec on 11/23/2026 at 4:11 PM
- * * Update Logs:
  */
 
+package com.charnonproject.cooldowntracker.ui.screen.dashboard
+
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -32,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +56,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,25 +76,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
 import com.charnonproject.cooldowntracker.domain.model.TimerStatus
+import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
-import android.content.res.Configuration
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.tooling.preview.Preview
-
-private val CyberTeal = Color(0xFF14B8A6)
-private val CyberNeon = Color(0xFF2DD4BF)
-private val CyberCyan = Color(0xFF06B6D4)
-private val CyberAmber = Color(0xFFF59E0B)
-private val CyberCrimson = Color(0xFFEF4444)
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun CyberTimerCard(
@@ -133,7 +125,7 @@ fun CyberTimerCard(
     LaunchedEffect(pendingDelete) {
         if (pendingDelete) {
             isVisible = false
-            delay(230L)
+            delay(230L.milliseconds)
             onDelete()
         }
     }
@@ -187,8 +179,8 @@ fun CyberTimerCard(
                             onEdit()
                         },
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = CyberCyan.copy(alpha = 0.18f),
-                            contentColor = CyberCyan
+                            containerColor = CyberColors.Cyan.copy(alpha = 0.18f),
+                            contentColor = CyberColors.Cyan
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.size(48.dp)
@@ -200,12 +192,12 @@ fun CyberTimerCard(
                     Surface(
                         onClick = { pendingDelete = true },
                         shape = RoundedCornerShape(12.dp),
-                        color = CyberCrimson.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, CyberCrimson.copy(alpha = 0.7f))
+                        color = CyberColors.Crimson.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, CyberColors.Crimson.copy(alpha = 0.7f))
                     ) {
                         Text(
                             text = "ลบ",
-                            color = CyberCrimson,
+                            color = CyberColors.Crimson,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
@@ -216,16 +208,16 @@ fun CyberTimerCard(
 
             // ===== ชั้นหน้า: ตัวการ์ด Cyber HUD =====
             val accentColor = when (timer.status) {
-                TimerStatus.RUNNING -> CyberTeal
-                TimerStatus.PAUSED -> CyberAmber
-                TimerStatus.COMPLETED -> CyberNeon
+                TimerStatus.RUNNING -> CyberColors.Teal
+                TimerStatus.PAUSED -> CyberColors.Amber
+                TimerStatus.COMPLETED -> CyberColors.Neon
                 TimerStatus.IDLE -> MaterialTheme.colorScheme.outlineVariant
             }
 
             val borderColor = when (timer.status) {
-                TimerStatus.RUNNING -> CyberTeal.copy(alpha = 0.55f)
-                TimerStatus.PAUSED -> CyberAmber.copy(alpha = 0.45f)
-                TimerStatus.COMPLETED -> CyberNeon.copy(alpha = 0.85f)
+                TimerStatus.RUNNING -> CyberColors.Teal.copy(alpha = 0.55f)
+                TimerStatus.PAUSED -> CyberColors.Amber.copy(alpha = 0.45f)
+                TimerStatus.COMPLETED -> CyberColors.Neon.copy(alpha = 0.85f)
                 TimerStatus.IDLE -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             }
 
@@ -247,7 +239,7 @@ fun CyberTimerCard(
                                 .clickable(enabled = offsetX.value != 0f) {
                                     scope.launch { offsetX.animateTo(0f, spring()) }
                                 }
-                                .pointerInput(timer.id, isCompleted) {
+                                .pointerInput(timer.id) {
                                     detectHorizontalDragGestures(
                                         onDragEnd = {
                                             scope.launch {
@@ -337,7 +329,7 @@ fun CyberTimerCard(
                                 ),
                                 fontWeight = FontWeight.Bold,
                                 color = if (timer.status == TimerStatus.PAUSED) {
-                                    CyberAmber
+                                    CyberColors.Amber
                                 } else {
                                     MaterialTheme.colorScheme.primary
                                 }
@@ -360,8 +352,8 @@ fun CyberTimerCard(
                                 FilledTonalIconButton(
                                     onClick = onPause,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = CyberTeal.copy(alpha = 0.2f),
-                                        contentColor = CyberTeal
+                                        containerColor = CyberColors.Teal.copy(alpha = 0.2f),
+                                        contentColor = CyberColors.Teal
                                     )
                                 ) {
                                     Icon(Icons.Default.Pause, contentDescription = "หยุดชั่วคราว")
@@ -370,7 +362,7 @@ fun CyberTimerCard(
                                 FilledIconButton(
                                     onClick = onStart,
                                     colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = CyberTeal,
+                                        containerColor = CyberColors.Teal,
                                         contentColor = Color.White
                                     )
                                 ) {
@@ -436,8 +428,8 @@ private fun CompletedCyberOverlay(
                 width = 1.5.dp,
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        CyberNeon.copy(alpha = glowAlpha + 0.45f),
-                        CyberCyan.copy(alpha = glowAlpha + 0.35f)
+                        CyberColors.Neon.copy(alpha = glowAlpha + 0.45f),
+                        CyberColors.Cyan.copy(alpha = glowAlpha + 0.35f)
                     )
                 ),
                 shape = RoundedCornerShape(16.dp)
@@ -462,13 +454,13 @@ private fun CompletedCyberOverlay(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(CyberNeon)
+                            .background(CyberColors.Neon)
                     )
                     Text(
                         text = "เสร็จสิ้น",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        color = CyberNeon,
+                        color = CyberColors.Neon,
                         letterSpacing = 0.8.sp
                     )
                 }
@@ -495,7 +487,7 @@ private fun CompletedCyberOverlay(
                 FilledIconButton(
                     onClick = onRestart,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = CyberNeon,
+                        containerColor = CyberColors.Neon,
                         contentColor = Color(0xFF042F2E)
                     ),
                     shape = RoundedCornerShape(12.dp),

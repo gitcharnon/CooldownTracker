@@ -1,15 +1,20 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
-import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
-import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,7 +83,8 @@ class SurveyDashboardViewModel(
             is SurveyDashboardContract.Intent.AttachTemplateFile -> {
                 val session = state.value.activeSession ?: return
                 viewModelScope.launch {
-                    val readResult = excelReader.readTemplateInfo(Uri.parse(intent.uri), intent.fileName)
+                    val readResult =
+                        excelReader.readTemplateInfo(intent.uri.toUri(), intent.fileName)
                     readResult.onSuccess { parsed ->
                         repository.mergeAttachedTemplate(
                             sessionId = session.id,
@@ -103,6 +109,7 @@ class SurveyDashboardViewModel(
                     }
                 }
             }
+
             SurveyDashboardContract.Intent.OpenExcelInExternalApp -> exportExcel(openExternally = true)
             SurveyDashboardContract.Intent.ExportExcelAndShare -> exportExcel(openExternally = false)
             is SurveyDashboardContract.Intent.RecordHourlyGrid -> {
@@ -121,6 +128,7 @@ class SurveyDashboardViewModel(
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึกยอดเรียบร้อย"))
                 }
             }
+
             is SurveyDashboardContract.Intent.AppendOvertime -> {
                 val session = state.value.activeSession ?: return
                 viewModelScope.launch {
@@ -130,6 +138,7 @@ class SurveyDashboardViewModel(
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("เพิ่มรอบต่อเวลา $label แล้ว"))
                 }
             }
+
             is SurveyDashboardContract.Intent.ToggleRealtimeEvent -> {
                 val session = state.value.activeSession ?: return
                 val currentDay = state.value.nextPendingRecord?.dayNumber ?: session.dayNumber
@@ -137,6 +146,7 @@ class SurveyDashboardViewModel(
                     repository.toggleRealtimeEvent(session.id, currentDay, intent.eventType)
                 }
             }
+
             is SurveyDashboardContract.Intent.AddSpecialEvent -> {
                 val session = state.value.activeSession ?: return
                 val currentDay = state.value.nextPendingRecord?.dayNumber ?: session.dayNumber
@@ -145,6 +155,7 @@ class SurveyDashboardViewModel(
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึกเหตุการณ์พิเศษแล้ว"))
                 }
             }
+
             SurveyDashboardContract.Intent.EndSession -> {
                 viewModelScope.launch {
                     repository.endActiveSession()
@@ -152,6 +163,7 @@ class SurveyDashboardViewModel(
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("จบงานเรียบร้อย"))
                 }
             }
+
             SurveyDashboardContract.Intent.ExportAndEndSession -> exportAndEndSession()
             is SurveyDashboardContract.Intent.ToggleSidebar -> {
                 viewModelScope.launch {
@@ -236,14 +248,19 @@ class SurveyDashboardViewModel(
                 rawRecords
             } else {
                 rawRecords.map { rec ->
-                    val cells = SurveyCellMapper.mapHourlyRowCells(rec.dayNumber, rec.shiftType, rec.hourIndex)
+                    val cells = SurveyCellMapper.mapHourlyRowCells(
+                        rec.dayNumber,
+                        rec.shiftType,
+                        rec.hourIndex
+                    )
                     val p1 = cellMap[cells.peopleCol1Cell]?.toDoubleOrNull()?.toInt()
                     val p2 = cellMap[cells.peopleCol2Cell]?.toDoubleOrNull()?.toInt()
                     val p3 = cellMap[cells.peopleCol3Cell]?.toDoubleOrNull()?.toInt()
                     val v1 = cellMap[cells.vehicleCol1Cell]?.toDoubleOrNull()?.toInt()
                     val v2 = cellMap[cells.vehicleCol2Cell]?.toDoubleOrNull()?.toInt()
                     val v3 = cellMap[cells.vehicleCol3Cell]?.toDoubleOrNull()?.toInt()
-                    val existingRemark = cellMap[cells.remarkCell]?.trim()?.takeIf { it.isNotEmpty() }
+                    val existingRemark =
+                        cellMap[cells.remarkCell]?.trim()?.takeIf { it.isNotEmpty() }
 
                     val myColHasData = when (intent.defaultRole.columnIndex) {
                         1 -> p1 != null || v1 != null

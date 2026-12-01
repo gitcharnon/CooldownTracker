@@ -1,4 +1,9 @@
-package com.charnonproject.cooldowntracker.domain
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
+package com.charnonproject.cooldowntracker.data.ocr
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

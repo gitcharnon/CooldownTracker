@@ -1,14 +1,11 @@
-package com.charnonproject.cooldowntracker.ui.screen.ocr
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: ScreenCaptureBus
- * * Description: [...]
- * * Created by lakec on 11/26/2026 at 10:55 AM
- * * Update Logs:
  */
 
-import com.charnonproject.cooldowntracker.domain.OcrCounterResult
+package com.charnonproject.cooldowntracker.core.service
+
+import com.charnonproject.cooldowntracker.data.ocr.OcrCounterResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 

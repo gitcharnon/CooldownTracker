@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.domain.model
 
 enum class SurveyRole(val displayName: String, val shortLabel: String, val columnIndex: Int) {

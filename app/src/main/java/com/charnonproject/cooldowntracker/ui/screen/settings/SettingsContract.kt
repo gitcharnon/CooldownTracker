@@ -1,16 +1,13 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.settings
 
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
 import com.charnonproject.cooldowntracker.domain.model.AppThemeMode
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
-
-/**
- * Project: CooldownTracker
- * File: SettingsContract
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 7:34 PM
- * * Update Logs:
- */
 
 interface SettingsContract {
 

@@ -1,12 +1,9 @@
-package com.charnonproject.cooldowntracker.domain.model
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: TimerModels
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 2:45 AM
- * * Update Logs:
  */
+
+package com.charnonproject.cooldowntracker.domain.model
 
 data class TimerGroupModel(
     val id: Long = 0,

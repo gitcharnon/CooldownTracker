@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.core.notification
 
 import android.app.Notification
@@ -133,12 +138,6 @@ class NotificationHelper(private val context: Context) {
     // ลบการแจ้งเตือนทิ้งเมื่อกดปุ่ม "รับทราบแล้ว"
     fun dismissExpiredAlert(timerId: Long) {
         notificationManager.cancel(ALERT_NOTIFICATION_BASE_ID + timerId.toInt())
-    }
-
-    fun updateOngoingNotification(runningTimers: List<CooldownTimerModel>) {
-        if (runningTimers.isNotEmpty()) {
-            notificationManager.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(runningTimers))
-        }
     }
 
     fun buildSidebarNotification(): Notification {

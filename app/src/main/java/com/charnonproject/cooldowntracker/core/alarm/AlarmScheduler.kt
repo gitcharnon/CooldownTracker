@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.core.alarm
 
 import android.Manifest
@@ -5,7 +10,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.annotation.RequiresPermission
 import timber.log.Timber
 
@@ -19,6 +23,7 @@ interface AlarmScheduler {
         roleCol: Int,
         triggerAtMillis: Long
     )
+
     fun cancelSurveyAlarm()
 }
 
@@ -108,9 +113,13 @@ class AndroidAlarmScheduler(
 
     private fun scheduleInternal(pendingIntent: PendingIntent, triggerAtMillis: Long, tag: String) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            if (!alarmManager.canScheduleExactAlarms()) {
                 Timber.w("Exact alarm permission not granted, falling back to window alarm ($tag)")
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
                 return
             }
             alarmManager.setExactAndAllowWhileIdle(

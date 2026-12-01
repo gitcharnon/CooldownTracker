@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
 import android.content.Context
@@ -44,7 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.charnonproject.cooldowntracker.data.excel.ParsedSurveyFileInfo
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
-import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.domain.model.ShiftPreset
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.ui.components.DigitalWheelTimePickerDialog
@@ -100,9 +105,9 @@ fun SurveySetupWizard(
     // ผลัดเวลาทำงาน: ไม่ไฮไลต์เริ่มต้นให้ user กดเลือกเองเสมอเพื่อกันพลาด
     var selectedPreset by remember { mutableStateOf<ShiftPreset?>(null) }
     var isCustomTimeSelected by remember { mutableStateOf(false) }
-    var startHour by remember { mutableStateOf(6) }
-    var startMinute by remember { mutableStateOf(30) }
-    var durationHours by remember { mutableStateOf(8) }
+    var startHour by remember { mutableIntStateOf(6) }
+    var startMinute by remember { mutableIntStateOf(30) }
+    var durationHours by remember { mutableIntStateOf(8) }
     val minuteOffset = if (startMinute == 0) 0 else 30
     var lateRemark by remember { mutableStateOf("") }
     var showTimeWheel by remember { mutableStateOf(false) }
@@ -564,11 +569,8 @@ fun SurveySetupWizard(
                                         } else {
                                             selectedPreset == preset
                                         }
-                                        val titleText = if (preset == null) {
-                                            "เลือกเวลาเอง"
-                                        } else {
-                                            preset.label.substringBefore("(").trim()
-                                        }
+                                        val titleText =
+                                            preset?.label?.substringBefore("(")?.trim() ?: "เลือกเวลาเอง"
                                         val subText = if (preset == null) {
                                             "แตะเพื่อตั้งเวลา"
                                         } else {

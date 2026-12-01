@@ -1,12 +1,9 @@
-package com.charnonproject.cooldowntracker.domain
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: SurveyOcrProcessor
- * Description: [...]
- * Created by lakec on 11/26/2026 at 10:40 AM
- * Update Logs:
  */
+
+package com.charnonproject.cooldowntracker.data.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -21,6 +18,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 data class OcrCounterResult(
     val peopleCount: Int?,
@@ -127,8 +125,8 @@ class SurveyOcrProcessor(
 
             val candidates = mutableListOf<DigitCandidate>()
 
-            for (token in tokens) {
-                val raw = token.text.trim()
+            for ((text, left, top, height) in tokens) {
+                val raw = text.trim()
                 // ข้ามคำที่มีขีดกลาง/โคลอน เช่น เวลา "23:53" หรือรหัสไซต์ "ONBG-26-142-0768"
                 if (raw.contains(":") || raw.contains("-") || raw.contains("/")) continue
 
@@ -145,9 +143,9 @@ class SurveyOcrProcessor(
                         DigitCandidate(
                             value = intVal,
                             normalizedText = normalized,
-                            left = token.left,
-                            top = token.top,
-                            height = token.height.coerceAtLeast(1)
+                            left = left,
+                            top = top,
+                            height = height.coerceAtLeast(1)
                         )
                     )
                 }
@@ -171,7 +169,7 @@ class SurveyOcrProcessor(
             for (i in sortedByTop.indices) {
                 val anchor = sortedByTop[i]
                 val sameRow = sortedByTop.filter {
-                    kotlin.math.abs(it.top - anchor.top) <= maxOf(anchor.height, it.height) * 1.4
+                    abs(it.top - anchor.top) <= maxOf(anchor.height, it.height) * 1.4
                 }.sortedBy { it.left }
 
                 if (sameRow.size >= 2) {

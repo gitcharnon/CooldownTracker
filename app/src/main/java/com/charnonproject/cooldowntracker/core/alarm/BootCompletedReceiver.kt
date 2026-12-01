@@ -1,9 +1,14 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.core.alarm
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import kotlinx.coroutines.CoroutineScope
@@ -14,14 +19,6 @@ import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import timber.log.Timber
-/**
- * Project: CooldownTracker
- * File: BootCompletedReceiver
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:48 AM
- * * Update Logs:
- */
-
 
 class BootCompletedReceiver : BroadcastReceiver(), KoinComponent {
 

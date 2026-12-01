@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker
 
 import android.app.Application
@@ -7,13 +12,6 @@ import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.startKoin
 import timber.log.Timber
 
-/**
- * Project: CooldownTracker
- * File: CooldownTrackerApp
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 2:11 AM
- * * Update Logs:
- */
 class CooldownTrackerApp : Application() {
     override fun onCreate() {
         super.onCreate()

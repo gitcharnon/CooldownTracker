@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.data.repository
 
 import app.cash.sqldelight.coroutines.asFlow
@@ -17,13 +22,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-/**
- * Project: CooldownTracker
- * File: TimerRepositoryImpl
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 2:51 AM
- * * Update Logs:
- */
 
 class TimerRepositoryImpl(
     private val groupQueries: TimerGroupQueries,
@@ -76,6 +74,36 @@ class TimerRepositoryImpl(
             presetQueries.selectPresetById(presetId).executeAsOneOrNull()?.toDomain()
         }
 
+    override suspend fun insertTimerAndReturnId(timer: CooldownTimerModel): Long =
+        withContext(Dispatchers.IO) {
+            var insertedId = 0L
+            timerQueries.transaction {
+                timerQueries.insertTimer(
+                    groupId = timer.groupId,
+                    presetId = timer.presetId,
+                    title = timer.title,
+                    note = timer.note,
+                    timerType = timer.timerType,
+                    status = timer.status,
+                    totalDurationMillis = timer.totalDurationMillis,
+                    targetEndTimeEpoch = timer.targetEndTimeEpoch,
+                    remainingMillis = timer.remainingMillis,
+                    startedAtEpoch = timer.startedAtEpoch,
+                    isAutoRepeat = timer.isAutoRepeat,
+                    repeatCount = timer.repeatCount,
+                    alertStyle = timer.alertStyle,
+                    soundUri = timer.soundUri,
+                    isVibrate = timer.isVibrate,
+                    isPinnedToSidebar = timer.isPinnedToSidebar,
+                    isPinnedToWidget = timer.isPinnedToWidget,
+                    displayOrder = timer.displayOrder,
+                    updatedAtEpoch = System.currentTimeMillis()
+                )
+                insertedId = timerQueries.lastInsertRowId().executeAsOne()
+            }
+            insertedId
+        }
+
     override suspend fun insertGroup(group: TimerGroupModel) = withContext(Dispatchers.IO) {
         groupQueries.insertGroup(
             name = group.name,
@@ -86,6 +114,7 @@ class TimerRepositoryImpl(
             createdAtEpoch = group.createdAtEpoch
         )
     }
+
     override suspend fun updateGroup(group: TimerGroupModel) = withContext(Dispatchers.IO) {
         groupQueries.updateGroup(
             name = group.name,
@@ -155,6 +184,29 @@ class TimerRepositoryImpl(
             remainingMillis = remainingMillis,
             startedAtEpoch = startedAtEpoch,
             repeatCount = repeatCount,
+            updatedAtEpoch = System.currentTimeMillis(),
+            id = timerId
+        )
+    }
+
+    override suspend fun updateTimerDetails(
+        timerId: Long,
+        title: String,
+        totalDurationMillis: Long,
+        remainingMillis: Long,
+        status: TimerStatus,
+        targetEndTimeEpoch: Long?,
+        startedAtEpoch: Long?,
+        isAutoRepeat: Boolean
+    ) = withContext(Dispatchers.IO) {
+        timerQueries.updateTimerDetails(
+            title = title,
+            totalDurationMillis = totalDurationMillis,
+            remainingMillis = remainingMillis,
+            status = status,
+            targetEndTimeEpoch = targetEndTimeEpoch,
+            startedAtEpoch = startedAtEpoch,
+            isAutoRepeat = isAutoRepeat,
             updatedAtEpoch = System.currentTimeMillis(),
             id = timerId
         )

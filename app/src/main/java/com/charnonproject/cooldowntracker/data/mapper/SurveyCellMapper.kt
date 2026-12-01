@@ -1,12 +1,9 @@
-package com.charnonproject.cooldowntracker.data.mapper
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: SurveyCellMapper
- * * Description: [...]
- * * Created by lakec on 11/25/2026 at 3:16 PM
- * * Update Logs:
  */
+
+package com.charnonproject.cooldowntracker.data.mapper
 
 import com.charnonproject.cooldowntracker.domain.model.HourlyCellRow
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
@@ -18,6 +15,12 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+data class CellPatch(
+    val cell: String,
+    val value: Any,
+    val isNumber: Boolean
+)
 
 object SurveyCellMapper {
 
@@ -91,8 +94,12 @@ object SurveyCellMapper {
     }
 
     /** พิกัดช่องลงชื่อทั้งหมดของวันนั้น โดยเรียงผลัดปัจจุบันขึ้นก่อน แล้วตามด้วยผลัดอื่น */
-    fun getOrderedCheckInCellsForDay(dayNumber: Int, preferredShift: SurveyShiftType): List<String> {
-        val orderedShifts = listOf(preferredShift) + SurveyShiftType.entries.filter { it != preferredShift }
+    fun getOrderedCheckInCellsForDay(
+        dayNumber: Int,
+        preferredShift: SurveyShiftType
+    ): List<String> {
+        val orderedShifts =
+            listOf(preferredShift) + SurveyShiftType.entries.filter { it != preferredShift }
         return orderedShifts.flatMap { shift ->
             val (c1, c2) = getCheckInCells(dayNumber, shift)
             listOf(c1, c2)
@@ -134,13 +141,48 @@ object SurveyCellMapper {
                     val text = ev.note?.trim().orEmpty()
                     if (text.isNotEmpty()) "$startStr $text" else startStr
                 }
+
                 ev.endEpoch != null -> "$startStr-${fmt.format(Date(ev.endEpoch))}"
                 else -> "$startStr-..."
             }
         }
     }
 
-    /** สร้างข้อความตอกบัตรมาตรฐาน เช่น "ชานนท์ มีสวัสดิ์ @9-9 18.30-06.30" */
+    /** รวบรวมเซลล์ทั้งหมดที่ต้องเขียนลงไฟล์ Excel (คน/รถ/หมายเหตุ/เหตุการณ์แถว 48–53) */
+    fun buildCellPatches(
+        records: List<SurveyRecordModel>,
+        events: List<SurveyEventLogModel>
+    ): List<CellPatch> {
+        val patches = mutableListOf<CellPatch>()
+
+        // 1. ยอดรายชั่วโมง (เฉพาะช่องที่ไม่ใช่ null — ไม่เขียน 0 ทับเซลล์ว่าง)
+        records.filter { it.isRecorded }.forEach { rec ->
+            val row = mapHourlyRowCells(rec.dayNumber, rec.shiftType, rec.hourIndex)
+            rec.peopleCol1?.let { patches.add(CellPatch(row.peopleCol1Cell, it, true)) }
+            rec.peopleCol2?.let { patches.add(CellPatch(row.peopleCol2Cell, it, true)) }
+            rec.peopleCol3?.let { patches.add(CellPatch(row.peopleCol3Cell, it, true)) }
+            rec.vehicleCol1?.let { patches.add(CellPatch(row.vehicleCol1Cell, it, true)) }
+            rec.vehicleCol2?.let { patches.add(CellPatch(row.vehicleCol2Cell, it, true)) }
+            rec.vehicleCol3?.let { patches.add(CellPatch(row.vehicleCol3Cell, it, true)) }
+            if (!rec.remark.isNullOrBlank()) {
+                patches.add(CellPatch(row.remarkCell, rec.remark.trim(), false))
+            }
+        }
+
+        // 2. เหตุการณ์เรียลไทม์แถว 48–53 (รวมตามวัน + ประเภทเหตุการณ์)
+        events.groupBy { it.dayNumber to it.eventType }.forEach { (key, groupEvents) ->
+            val (dayNum, eventType) = key
+            val cell = getEventCell(dayNum, eventType)
+            val text = formatEventCellValue(groupEvents)
+            if (text.isNotBlank()) {
+                patches.add(CellPatch(cell, text, false))
+            }
+        }
+
+        return patches
+    }
+
+    /** สร้างข้อความตอกบัตรมาตรฐาน เช่น "สมชาย ใจดี @9-9 18.30-06.30" */
     fun buildCheckInStamp(
         workerName: String,
         deviceCode: String,
@@ -167,7 +209,7 @@ object SurveyCellMapper {
         return (dayBase + inDaySlot).coerceIn(0, 47)
     }
 
-    /** สร้างคิวรอบปลุกและบันทึกยอดสำหรับกะที่เลือก (รองรับข้ามผลัด/ข้ามวันอัตโนมัติ) */
+    /** สร้างคิวรอบปลุกและบันทึกยอดสำหรับผลัดที่เลือก (รองรับข้ามผลัด/ข้ามวันอัตโนมัติ) */
     fun generateShiftRecords(
         dayNumber: Int,
         startHour: Int,
@@ -210,7 +252,8 @@ object SurveyCellMapper {
             )
         }
 
-        val endEpoch = records.lastOrNull()?.scheduledEpoch ?: (startEpoch + durationHours * 3_600_000L)
+        val endEpoch =
+            records.lastOrNull()?.scheduledEpoch ?: (startEpoch + durationHours * 3_600_000L)
         return (startEpoch to endEpoch) to records
     }
 
@@ -227,7 +270,8 @@ object SurveyCellMapper {
         if (cellMap.isEmpty()) return emptyList()
 
         val result = mutableListOf<SurveyEventLogModel>()
-        val rangeRegex = Regex("""(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*[-–—]\s*(?:(\d{1,2})\s*[:.]\s*(\d{2}))?)?""")
+        val rangeRegex =
+            Regex("""(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*[-–—]\s*(?:(\d{1,2})\s*[:.]\s*(\d{2}))?)?""")
         val leadingTimeRegex = Regex("""^\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*(.*)$""")
 
         for (day in listOf(1, 2)) {
@@ -237,7 +281,8 @@ object SurveyCellMapper {
                 if (raw.isEmpty()) continue
 
                 if (!eventType.isToggle) {
-                    val chunks = raw.split(Regex("[,;\n]+")).map { it.trim() }.filter { it.isNotEmpty() }
+                    val chunks =
+                        raw.split(Regex("[,;\n]+")).map { it.trim() }.filter { it.isNotEmpty() }
                     chunks.forEachIndexed { idx, chunk ->
                         val m = leadingTimeRegex.find(chunk)
                         val startEpoch: Long

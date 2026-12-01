@@ -36,10 +36,8 @@ selectAllTimers:
 SELECT * FROM CooldownTimer
 ORDER BY displayOrder ASC, id ASC;
 
-selectTimersByGroupId:
-SELECT * FROM CooldownTimer
-WHERE groupId = ?
-ORDER BY displayOrder ASC, id ASC;
+lastInsertRowId:
+SELECT last_insert_rowid();
 
 selectRunningTimers:
 SELECT * FROM CooldownTimer
@@ -74,6 +72,19 @@ SET status = ?,
     updatedAtEpoch = ?
 WHERE id = ?;
 
+updateTimerDetails:
+UPDATE CooldownTimer
+SET title = ?,
+    totalDurationMillis = ?,
+    remainingMillis = ?,
+    status = ?,
+    targetEndTimeEpoch = ?,
+    startedAtEpoch = ?,
+    isAutoRepeat = ?,
+    updatedAtEpoch = ?
+WHERE id = ?;
+
 deleteTimerById:
 DELETE FROM CooldownTimer
 WHERE id = ?;
+

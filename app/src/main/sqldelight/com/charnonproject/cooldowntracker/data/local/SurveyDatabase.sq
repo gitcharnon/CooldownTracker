@@ -1,4 +1,8 @@
--- 1. ตารางเก็บข้อมูลกะการทำงาน (Survey Session)
+-- ==============================================================================
+-- Tables & Indexes
+-- ==============================================================================
+
+-- 1. ตารางเก็บข้อมูลผลัดการทำงาน (Survey Session)
 CREATE TABLE SurveySession (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     siteCode TEXT NOT NULL,
@@ -59,7 +63,10 @@ CREATE INDEX idx_survey_record_slot ON SurveyRecord(slotIndex);
 CREATE INDEX idx_survey_record_sync ON SurveyRecord(syncStatus);
 CREATE INDEX idx_survey_event_session ON SurveyEventLog(sessionId);
 
+-- ==============================================================================
 -- Queries: SurveySession
+-- ==============================================================================
+
 selectActiveSession:
 SELECT * FROM SurveySession WHERE isActive = 1 ORDER BY id DESC LIMIT 1;
 
@@ -82,10 +89,15 @@ UPDATE SurveySession SET endEpoch = ? WHERE id = ?;
 updateSessionTemplate:
 UPDATE SurveySession SET templateFileUri = ?, templateFileName = ? WHERE id = ?;
 
-markSessionCheckedIn:
-UPDATE SurveySession SET isCheckedIn = 1 WHERE id = ?;
+updateSessionSiteAndTemplate:
+UPDATE SurveySession
+SET siteCode = ?, siteName = ?, templateFileUri = ?, templateFileName = ?
+WHERE id = ?;
 
+-- ==============================================================================
 -- Queries: SurveyRecord
+-- ==============================================================================
+
 selectRecordsBySession:
 SELECT * FROM SurveyRecord WHERE sessionId = ? ORDER BY scheduledEpoch ASC, id ASC;
 
@@ -114,48 +126,6 @@ SET peopleCol1 = ?,
     recordedAtEpoch = ?
 WHERE id = ?;
 
-updateRecordScheduledEpoch:
-UPDATE SurveyRecord SET scheduledEpoch = ? WHERE id = ?;
-
-updateRecordSyncStatus:
-UPDATE SurveyRecord SET syncStatus = ? WHERE id = ?;
-
--- Queries: SurveyEventLog
-selectEventsBySession:
-SELECT * FROM SurveyEventLog WHERE sessionId = ? ORDER BY startEpoch DESC;
-
-selectActiveEventByType:
-SELECT * FROM SurveyEventLog
-WHERE sessionId = ? AND eventType = ? AND endEpoch IS NULL
-ORDER BY id DESC LIMIT 1;
-
-insertEventLog:
-INSERT INTO SurveyEventLog(
-    sessionId, dayNumber, eventType, startEpoch, endEpoch, note, targetCell, syncStatus
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-
-stopEventLog:
-UPDATE SurveyEventLog
-SET endEpoch = ?, syncStatus = 'PENDING'
-WHERE id = ?;
-
-deleteEventLog:
-DELETE FROM SurveyEventLog WHERE id = ?;
-
-updateSessionWebhookUrl:
-UPDATE SurveySession SET sheetWebhookUrl = ? WHERE id = ?;
-
-markSessionRecordsSynced:
-UPDATE SurveyRecord SET syncStatus = 'SYNCED' WHERE sessionId = ? AND isRecorded = 1;
-
-markSessionEventsSynced:
-UPDATE SurveyEventLog SET syncStatus = 'SYNCED' WHERE sessionId = ?;
-
-updateSessionSiteAndTemplate:
-UPDATE SurveySession
-SET siteCode = ?, siteName = ?, templateFileUri = ?, templateFileName = ?
-WHERE id = ?;
-
 updateRecordPrefillMerge:
 UPDATE SurveyRecord
 SET peopleCol1 = ?,
@@ -175,4 +145,26 @@ SET isExtraHalfHour = 0,
     remark = ?,
     isRecorded = 0,
     syncStatus = 'PENDING'
+WHERE id = ?;
+
+-- ==============================================================================
+-- Queries: SurveyEventLog
+-- ==============================================================================
+
+selectEventsBySession:
+SELECT * FROM SurveyEventLog WHERE sessionId = ? ORDER BY startEpoch DESC;
+
+selectActiveEventByType:
+SELECT * FROM SurveyEventLog
+WHERE sessionId = ? AND eventType = ? AND endEpoch IS NULL
+ORDER BY id DESC LIMIT 1;
+
+insertEventLog:
+INSERT INTO SurveyEventLog(
+    sessionId, dayNumber, eventType, startEpoch, endEpoch, note, targetCell, syncStatus
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+stopEventLog:
+UPDATE SurveyEventLog
+SET endEpoch = ?, syncStatus = 'PENDING'
 WHERE id = ?;

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.components
 
 import androidx.compose.foundation.BorderStroke
@@ -32,9 +37,9 @@ fun DigitalWheelTimePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (hour: Int, minute: Int, durationHours: Int) -> Unit
 ) {
-    var selectedHour by remember { mutableStateOf(initialHour.coerceIn(0, 23)) }
-    var selectedMinute by remember { mutableStateOf(if (initialMinute >= 15) 30 else 0) }
-    var selectedDuration by remember { mutableStateOf(initialDurationHours.coerceIn(1, 24)) }
+    var selectedHour by remember { mutableIntStateOf(initialHour.coerceIn(0, 23)) }
+    var selectedMinute by remember { mutableIntStateOf(if (initialMinute >= 15) 30 else 0) }
+    var selectedDuration by remember { mutableIntStateOf(initialDurationHours.coerceIn(1, 24)) }
 
     val endHour = (selectedHour + selectedDuration) % 24
     val startPreview = String.format(Locale.US, "%02d:%02d", selectedHour, selectedMinute)
@@ -240,7 +245,9 @@ private fun NumberWheelColumn(
         ) {
             items(itemsList.size) { index ->
                 val value = itemsList[index]
-                val isCentered = index == listState.firstVisibleItemIndex
+                val isCentered by remember(index) {
+                    derivedStateOf { index == listState.firstVisibleItemIndex }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

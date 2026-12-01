@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.theme
 
 import android.app.Activity
@@ -112,6 +117,7 @@ fun CooldownTrackerTheme(
             if (window != null) {
                 @Suppress("DEPRECATION")
                 window.statusBarColor = colorScheme.background.toArgb()
+                @Suppress("DEPRECATION")
                 window.navigationBarColor = colorScheme.background.toArgb()
                 WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
                 WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !isDark

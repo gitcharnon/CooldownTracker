@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.domain.usecase
 
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
@@ -6,14 +11,6 @@ import com.charnonproject.cooldowntracker.domain.model.TimerStatus
 import com.charnonproject.cooldowntracker.domain.model.TimerType
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import kotlin.math.max
-/**
- * Project: CooldownTracker
- * File: TimerUseCases
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:02 AM
- * * Update Logs:
- */
-
 
 // 1. สมองกลกดเริ่ม / เดินเวลาต่อ (Start / Resume)
 class StartTimerUseCase(
@@ -24,11 +21,12 @@ class StartTimerUseCase(
         val timer = repository.getTimerById(timerId) ?: return
         if (timer.status == TimerStatus.RUNNING) return
 
-        val baseRemaining = if (timer.status == TimerStatus.COMPLETED || timer.remainingMillis <= 0L) {
-            timer.totalDurationMillis
-        } else {
-            timer.remainingMillis
-        }
+        val baseRemaining =
+            if (timer.status == TimerStatus.COMPLETED || timer.remainingMillis <= 0L) {
+                timer.totalDurationMillis
+            } else {
+                timer.remainingMillis
+            }
 
         val targetEnd = if (timer.timerType == TimerType.COUNTDOWN) {
             nowMillis + baseRemaining
@@ -63,6 +61,7 @@ class PauseTimerUseCase(
                 val target = timer.targetEndTimeEpoch ?: nowMillis
                 max(0L, target - nowMillis)
             }
+
             TimerType.STOPWATCH -> {
                 val started = timer.startedAtEpoch ?: nowMillis
                 timer.remainingMillis + (nowMillis - started)
@@ -108,7 +107,8 @@ class ResetTimerUseCase(
 
 // 4. สมองกลกดปุ่มแม่แบบ 1-Tap (Launch Preset)
 class LaunchPresetUseCase(
-    private val repository: TimerRepository
+    private val repository: TimerRepository,
+    private val alarmScheduler: AlarmScheduler
 ) {
     suspend operator fun invoke(presetId: Long, nowMillis: Long = System.currentTimeMillis()) {
         val preset = repository.getPresetById(presetId) ?: return
@@ -130,7 +130,10 @@ class LaunchPresetUseCase(
             alertStyle = preset.alertStyle,
             updatedAtEpoch = nowMillis
         )
-        repository.insertTimer(newTimer)
+        val newId = repository.insertTimerAndReturnId(newTimer)
+        if (targetEnd != null && newId > 0L) {
+            alarmScheduler.scheduleExactAlarm(newId, preset.title, targetEnd)
+        }
     }
 }
 

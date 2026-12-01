@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.settings
 
 import androidx.lifecycle.ViewModel
@@ -13,14 +18,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-/**
- * Project: CooldownTracker
- * File: SettingsViewModel
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 7:34 PM
- * * Update Logs:
- */
-
 
 class SettingsViewModel(
     private val settingsPreferences: AppSettingsPreferences,

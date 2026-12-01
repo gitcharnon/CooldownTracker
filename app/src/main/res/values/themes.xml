@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ Copyright (c) 2026 CharnonProject. All rights reserved.
+  ~ Project: CooldownTracker
+  -->
+
 <resources>
 
     <style name="Theme.CooldownTracker" parent="android:Theme.Material.Light.NoActionBar" />

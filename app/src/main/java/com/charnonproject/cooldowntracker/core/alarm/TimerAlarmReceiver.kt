@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.core.alarm
 
 import android.content.BroadcastReceiver
@@ -7,7 +12,7 @@ import androidx.glance.appwidget.updateAll
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.core.service.AlertOverlayService
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
-import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import com.charnonproject.cooldowntracker.ui.widget.CooldownGlanceWidget
 import kotlinx.coroutines.CoroutineScope
@@ -32,10 +37,12 @@ class TimerAlarmReceiver : BroadcastReceiver(), KoinComponent {
                 if (timerId != -1L) notificationHelper.dismissExpiredAlert(timerId)
                 return
             }
+
             ACTION_ACK_SURVEY_ALERT -> {
                 notificationHelper.dismissSurveyAlert()
                 return
             }
+
             ACTION_SURVEY_RECORD_DUE -> {
                 val recordId = intent.getLongExtra(EXTRA_SURVEY_RECORD_ID, -1L)
                 val title = intent.getStringExtra(EXTRA_SURVEY_TITLE).orEmpty()
@@ -79,6 +86,7 @@ class TimerAlarmReceiver : BroadcastReceiver(), KoinComponent {
                     }
                 }
             }
+
             ACTION_TIMER_EXPIRED -> {
                 val timerId = intent.getLongExtra(EXTRA_TIMER_ID, -1L)
                 val title = intent.getStringExtra(EXTRA_TIMER_TITLE).orEmpty()
@@ -106,8 +114,10 @@ class TimerAlarmReceiver : BroadcastReceiver(), KoinComponent {
         const val EXTRA_TIMER_TITLE = "extra_timer_title"
         const val ACTION_ACK_ALERT = "com.charnonproject.cooldowntracker.ACTION_ACK_ALERT"
 
-        const val ACTION_SURVEY_RECORD_DUE = "com.charnonproject.cooldowntracker.ACTION_SURVEY_RECORD_DUE"
-        const val ACTION_ACK_SURVEY_ALERT = "com.charnonproject.cooldowntracker.ACTION_ACK_SURVEY_ALERT"
+        const val ACTION_SURVEY_RECORD_DUE =
+            "com.charnonproject.cooldowntracker.ACTION_SURVEY_RECORD_DUE"
+        const val ACTION_ACK_SURVEY_ALERT =
+            "com.charnonproject.cooldowntracker.ACTION_ACK_SURVEY_ALERT"
         const val EXTRA_SURVEY_RECORD_ID = "extra_survey_record_id"
         const val EXTRA_SURVEY_TITLE = "extra_survey_title"
         const val EXTRA_SURVEY_SUBTITLE = "extra_survey_subtitle"

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.core.service
 
 import android.app.Service
@@ -20,14 +25,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import timber.log.Timber
-/**
- * Project: CooldownTracker
- * File: TimerForegroundService
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:10 AM
- * * Update Logs:
- */
-
 
 class TimerForegroundService : Service() {
 
@@ -48,6 +45,7 @@ class TimerForegroundService : Service() {
                     serviceScope.launch { pauseTimerUseCase(timerId) }
                 }
             }
+
             else -> startObservingTimers()
         }
         return START_STICKY

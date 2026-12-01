@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.di
 
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -6,16 +11,15 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.alarm.AndroidAlarmScheduler
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.CooldownTrackerDatabase
 import com.charnonproject.cooldowntracker.data.local.DatabaseAdapters
-import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
-import com.charnonproject.cooldowntracker.data.remote.SurveySheetSyncClient
-import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.data.ocr.SurveyOcrProcessor
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepositoryImpl
 import com.charnonproject.cooldowntracker.data.repository.TimerRepositoryImpl
-import com.charnonproject.cooldowntracker.domain.SurveyOcrProcessor
+import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
@@ -30,17 +34,9 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
-/**
- * Project: CooldownTracker
- * File: appModule
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 2:22 AM
- * * Update Logs:
- */
-
 val appModule = module {
 
-    // 1. สร้าง SqlDriver พร้อมเปิด Foreign Key Cascade
+    // 1. Database & SQLDelight Queries
     single<SqlDriver> {
         AndroidSqliteDriver(
             schema = CooldownTrackerDatabase.Schema,
@@ -55,7 +51,6 @@ val appModule = module {
         )
     }
 
-    // 2. สร้าง CooldownDatabase และเสียบ Adapters ทั้ง 3 ตาราง
     single<CooldownTrackerDatabase> {
         CooldownTrackerDatabase(
             driver = get(),
@@ -65,14 +60,12 @@ val appModule = module {
         )
     }
 
-    single { get<CooldownTrackerDatabase>().surveyDatabaseQueries }
-
-    // 3. แยก Queries ออกมาให้ Repository ฉีดไปใช้งานได้ทันที
     single { get<CooldownTrackerDatabase>().timerGroupQueries }
     single { get<CooldownTrackerDatabase>().timerPresetQueries }
     single { get<CooldownTrackerDatabase>().cooldownTimerQueries }
+    single { get<CooldownTrackerDatabase>().surveyDatabaseQueries }
 
-    // 4. Repository
+    // 2. Repositories & Preferences
     single<TimerRepository> {
         TimerRepositoryImpl(
             groupQueries = get(),
@@ -81,30 +74,27 @@ val appModule = module {
         )
     }
     single<SurveyRepository> { SurveyRepositoryImpl(queries = get()) }
+    single { AppSettingsPreferences(androidContext()) }
 
-    // 5. Core Alarm Scheduler
+    // 3. Core Services, Excel & OCR
     single<AlarmScheduler> { AndroidAlarmScheduler(androidContext()) }
-
+    single { NotificationHelper(androidContext()) }
     single { SurveyOcrProcessor(context = androidContext()) }
+    single { SurveyExcelReader(context = androidContext()) }
+    single { SurveyExcelExporter(context = androidContext()) }
 
-    // 6. Use Cases (สมองกล)
+    // 4. Use Cases (Cooldown Mode)
     factory { StartTimerUseCase(repository = get(), alarmScheduler = get()) }
     factory { PauseTimerUseCase(repository = get(), alarmScheduler = get()) }
     factory { ResetTimerUseCase(repository = get(), alarmScheduler = get()) }
-    factory { LaunchPresetUseCase(repository = get()) }
+    factory { LaunchPresetUseCase(repository = get(), alarmScheduler = get()) }
     factory { HandleTimerExpiredUseCase(repository = get(), alarmScheduler = get()) }
 
-
-    // 7. Notification Helper
-    single { NotificationHelper(androidContext()) }
-
-    // 8. MVI ViewModels
-    single { AppSettingsPreferences(androidContext()) }
-
+    // 5. MVI ViewModels
     viewModel {
         DashboardViewModel(
             repository = get(),
-            settingsPreferences = get(), // เปลี่ยนจาก sidebarPreferences
+            settingsPreferences = get(),
             startTimerUseCase = get(),
             pauseTimerUseCase = get(),
             resetTimerUseCase = get(),
@@ -113,8 +103,6 @@ val appModule = module {
     }
     viewModel { EditTimerViewModel(repository = get()) }
     viewModel { SettingsViewModel(settingsPreferences = get(), repository = get()) }
-    single { SurveySheetSyncClient() }
-    single { SurveyExcelExporter(context = androidContext(), syncClient = get()) }
     viewModel {
         SurveyDashboardViewModel(
             repository = get(),
@@ -124,6 +112,4 @@ val appModule = module {
             alarmScheduler = get()
         )
     }
-
-    single { SurveyExcelReader(context = androidContext()) }
 }

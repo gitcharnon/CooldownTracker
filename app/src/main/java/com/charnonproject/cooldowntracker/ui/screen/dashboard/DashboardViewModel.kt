@@ -1,8 +1,16 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.screen.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.domain.model.TimerGroupModel
+import com.charnonproject.cooldowntracker.domain.model.TimerPresetModel
+import com.charnonproject.cooldowntracker.domain.model.TimerStatus
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.PauseTimerUseCase
@@ -13,22 +21,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
-import com.charnonproject.cooldowntracker.domain.model.TimerPresetModel
-import kotlinx.coroutines.flow.first
-
-/**
- * Project: CooldownTracker
- * File: DashboardViewModel
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 3:16 AM
- * * Update Logs:
- */
-
 
 class DashboardViewModel(
     private val repository: TimerRepository,
@@ -71,9 +68,11 @@ class DashboardViewModel(
             is DashboardContract.Intent.SelectGroup -> {
                 selectedGroupId.value = intent.groupId
             }
+
             is DashboardContract.Intent.UpdateGroup -> {
                 viewModelScope.launch { repository.updateGroup(intent.group) }
             }
+
             is DashboardContract.Intent.DeleteGroup -> {
                 viewModelScope.launch {
                     repository.deleteGroup(intent.groupId)
@@ -83,27 +82,54 @@ class DashboardViewModel(
                     }
                 }
             }
+
             is DashboardContract.Intent.StartTimer -> {
                 viewModelScope.launch {
                     startTimerUseCase(intent.timerId)
                     _effect.send(DashboardContract.Effect.StartForegroundMonitor)
                 }
             }
+
             is DashboardContract.Intent.PauseTimer -> {
                 viewModelScope.launch { pauseTimerUseCase(intent.timerId) }
             }
+
             is DashboardContract.Intent.ResetTimer -> {
                 viewModelScope.launch { resetTimerUseCase(intent.timerId) }
             }
+
+            is DashboardContract.Intent.UpdateTimer -> {
+                viewModelScope.launch {
+                    val existing = repository.getTimerById(intent.timerId) ?: return@launch
+                    val durationChanged = existing.totalDurationMillis != intent.totalDurationMillis
+                    if (durationChanged && existing.status == TimerStatus.RUNNING) {
+                        pauseTimerUseCase(existing.id)
+                    }
+                    repository.updateTimerDetails(
+                        timerId = existing.id,
+                        title = intent.title.trim(),
+                        totalDurationMillis = intent.totalDurationMillis,
+                        remainingMillis = if (durationChanged) intent.totalDurationMillis else existing.remainingMillis,
+                        status = if (durationChanged) TimerStatus.IDLE else existing.status,
+                        targetEndTimeEpoch = if (durationChanged) null else existing.targetEndTimeEpoch,
+                        startedAtEpoch = if (durationChanged) null else existing.startedAtEpoch,
+                        isAutoRepeat = intent.isAutoRepeat
+                    )
+                    _effect.send(DashboardContract.Effect.ShowToast("อัปเดต \"${intent.title.trim()}\" แล้ว"))
+                }
+            }
+
             is DashboardContract.Intent.DeleteTimer -> {
                 viewModelScope.launch { repository.deleteTimer(intent.timerId) }
             }
+
             is DashboardContract.Intent.LaunchPreset -> {
                 viewModelScope.launch {
                     launchPresetUseCase(intent.presetId)
                     _effect.send(DashboardContract.Effect.StartForegroundMonitor)
                 }
             }
+
             is DashboardContract.Intent.CreateQuickGroup -> {
                 viewModelScope.launch {
                     repository.insertGroup(
@@ -130,6 +156,7 @@ class DashboardViewModel(
                     }
                 }
             }
+
             is DashboardContract.Intent.CreatePreset -> {
                 viewModelScope.launch {
                     repository.insertPreset(
@@ -141,6 +168,7 @@ class DashboardViewModel(
                     )
                 }
             }
+
             is DashboardContract.Intent.DeletePresets -> {
                 viewModelScope.launch {
                     intent.presetIds.forEach { presetId ->
@@ -148,6 +176,7 @@ class DashboardViewModel(
                     }
                 }
             }
+
             is DashboardContract.Intent.ToggleSidebar -> {
                 viewModelScope.launch {
                     settingsPreferences.setSidebarEnabled(intent.enabled)
@@ -158,6 +187,7 @@ class DashboardViewModel(
                     }
                 }
             }
+
             is DashboardContract.Intent.SetAddSheetVisible -> {
                 isAddSheetVisible.value = intent.visible
             }

@@ -1,20 +1,18 @@
-package com.charnonproject.cooldowntracker.ui.screen.ocr
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: ScreenCaptureActivity
- * * Description: [...]
- * * Created by lakec on 11/26/2026 at 10:57 AM
- * * Update Logs:
  */
 
-import android.app.Activity
+package com.charnonproject.cooldowntracker.ui.screen.ocr
+
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import com.charnonproject.cooldowntracker.core.service.ScreenCaptureBus
+import com.charnonproject.cooldowntracker.core.service.ScreenCaptureService
 
 class ScreenCaptureActivity : ComponentActivity() {
 
@@ -22,7 +20,7 @@ class ScreenCaptureActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
+        if (result.resultCode == RESULT_OK && data != null) {
             ScreenCaptureService.captureOnce(this, result.resultCode, data)
         } else {
             ScreenCaptureBus.emit(Result.failure(IllegalStateException("ยกเลิกการแคปหน้าจอ")))
@@ -32,7 +30,7 @@ class ScreenCaptureActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         captureLauncher.launch(mgr.createScreenCaptureIntent())
     }
 

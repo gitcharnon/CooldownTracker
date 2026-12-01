@@ -1,12 +1,9 @@
-package com.charnonproject.cooldowntracker.ui.theme
-
-/**
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
  * Project: CooldownTracker
- * File: CyberColors
- * * Description: [...]
- * * Created by lakec on 11/29/2026 at 3:32 PM
- * * Update Logs:
  */
+
+package com.charnonproject.cooldowntracker.ui.theme
 
 import androidx.compose.ui.graphics.Color
 

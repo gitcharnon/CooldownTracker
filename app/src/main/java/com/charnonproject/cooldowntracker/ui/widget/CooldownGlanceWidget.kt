@@ -1,9 +1,16 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.ui.widget
 
 import android.content.Context
 import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,8 +31,10 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.wrapContentHeight
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -41,11 +50,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.wrapContentHeight
 
 class CooldownGlanceWidget : GlanceAppWidget(), KoinComponent {
 
@@ -117,9 +121,10 @@ class CooldownGlanceWidget : GlanceAppWidget(), KoinComponent {
                     )
                 }
             } else {
-                val containerView = RemoteViews(context.packageName, R.layout.widget_rows_container).apply {
-                    removeAllViews(R.id.rows_container)
-                }
+                val containerView =
+                    RemoteViews(context.packageName, R.layout.widget_rows_container).apply {
+                        removeAllViews(R.id.rows_container)
+                    }
 
                 runningTimers.take(4).forEach { timer ->
                     val remaining = timer.targetEndTimeEpoch?.let {
@@ -131,12 +136,13 @@ class CooldownGlanceWidget : GlanceAppWidget(), KoinComponent {
                     } ?: "กำลังนับ..."
 
                     val elapsedBase = SystemClock.elapsedRealtime() + remaining
-                    val rowView = RemoteViews(context.packageName, R.layout.widget_timer_row).apply {
-                        setTextViewText(R.id.tv_title, timer.title)
-                        setTextViewText(R.id.tv_end_time, endTimeText)
-                        setChronometer(R.id.widget_chronometer, elapsedBase, null, true)
-                        setChronometerCountDown(R.id.widget_chronometer, true)
-                    }
+                    val rowView =
+                        RemoteViews(context.packageName, R.layout.widget_timer_row).apply {
+                            setTextViewText(R.id.tv_title, timer.title)
+                            setTextViewText(R.id.tv_end_time, endTimeText)
+                            setChronometer(R.id.widget_chronometer, elapsedBase, null, true)
+                            setChronometerCountDown(R.id.widget_chronometer, true)
+                        }
 
                     containerView.addView(R.id.rows_container, rowView)
                 }

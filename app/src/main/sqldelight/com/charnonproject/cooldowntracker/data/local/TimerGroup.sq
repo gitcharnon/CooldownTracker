@@ -15,10 +15,6 @@ selectAllGroups:
 SELECT * FROM TimerGroup
 ORDER BY displayOrder ASC, createdAtEpoch ASC;
 
-selectGroupById:
-SELECT * FROM TimerGroup
-WHERE id = ?;
-
 insertGroup:
 INSERT INTO TimerGroup(name, colorHex, iconName, displayOrder, isCollapsed, createdAtEpoch)
 VALUES (?, ?, ?, ?, ?, ?);

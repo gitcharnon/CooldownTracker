@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.data.excel
 
 import android.content.Context
@@ -161,14 +166,19 @@ class SurveyExcelReader(
     }
 
     companion object {
+        private val DATA_ROWS: List<Int> = buildList {
+            addAll(9..16)
+            addAll(23..30)
+            addAll(37..44)
+        }
+
         /**
          * ถ้าวันที่ 1 ยังลงยอดไม่ครบทั้ง 24 ชั่วโมง -> แนะนำวันที่ 1
          * ถ้าวันที่ 1 ลงครบทุกชั่วโมงแล้ว -> แนะนำวันที่ 2
          */
         internal fun detectSuggestedDayNumber(cellMap: Map<String, String>): Int {
-            val dataRows = (9..16) + (23..30) + (37..44)
             val day1Cols = listOf("B", "C", "D", "F", "G", "H")
-            val isDay1Complete = dataRows.all { row ->
+            val isDay1Complete = DATA_ROWS.all { row ->
                 day1Cols.any { col -> !cellMap["$col$row"].isNullOrBlank() }
             }
             return if (isDay1Complete) 2 else 1
@@ -178,8 +188,10 @@ class SurveyExcelReader(
          * หาแถวชั่วโมงล่าสุดที่มีข้อมูลในวันนั้น (9..16, 23..30, 37..44)
          * แล้วเช็กเฉพาะช่อง 1 และช่อง 2 (ตัดช่อง 3 ของหัวหน้าออก) ว่าช่องไหนยังว่างอยู่
          */
-        internal fun detectFirstEmptyRole(cellMap: Map<String, String>, dayNumber: Int): SurveyRole {
-            val dataRows = (9..16) + (23..30) + (37..44)
+        internal fun detectFirstEmptyRole(
+            cellMap: Map<String, String>,
+            dayNumber: Int
+        ): SurveyRole {
             val col1Cols = if (dayNumber == 1) listOf("B", "F") else listOf("L", "P")
             val col2Cols = if (dayNumber == 1) listOf("C", "G") else listOf("M", "Q")
             val allCols = if (dayNumber == 1) {
@@ -189,12 +201,14 @@ class SurveyExcelReader(
             }
 
             // หาแถวชั่วโมงล่าสุดที่มีข้อมูลลงไว้แล้ว
-            val latestRecordedRow = dataRows.lastOrNull { row ->
+            val latestRecordedRow = DATA_ROWS.lastOrNull { row ->
                 allCols.any { col -> !cellMap["$col$row"].isNullOrBlank() }
             } ?: return SurveyRole.ROLE_12H
 
-            val col1HasData = col1Cols.any { col -> !cellMap["$col$latestRecordedRow"].isNullOrBlank() }
-            val col2HasData = col2Cols.any { col -> !cellMap["$col$latestRecordedRow"].isNullOrBlank() }
+            val col1HasData =
+                col1Cols.any { col -> !cellMap["$col$latestRecordedRow"].isNullOrBlank() }
+            val col2HasData =
+                col2Cols.any { col -> !cellMap["$col$latestRecordedRow"].isNullOrBlank() }
 
             return when {
                 !col1HasData -> SurveyRole.ROLE_12H

@@ -1,12 +1,10 @@
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
 package com.charnonproject.cooldowntracker.domain.model
 
-/**
- * Project: CooldownTracker
- * File: TimerEnums
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 2:15 AM
- * * Update Logs:
- */
 enum class TimerType {
     COUNTDOWN,
     STOPWATCH

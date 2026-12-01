@@ -1,11 +1,16 @@
-package com.charnonproject.cooldowntracker.data.local
+/*
+ * Copyright (c) 2026 CharnonProject. All rights reserved.
+ * Project: CooldownTracker
+ */
+
+package com.charnonproject.cooldowntracker.data.excel
 
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
+import com.charnonproject.cooldowntracker.data.mapper.CellPatch
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
-import com.charnonproject.cooldowntracker.data.remote.CellPatch
-import com.charnonproject.cooldowntracker.data.remote.SurveySheetSyncClient
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
@@ -40,8 +45,7 @@ data class NewReportHeaderRequest(
 )
 
 class SurveyExcelExporter(
-    private val context: Context,
-    private val syncClient: SurveySheetSyncClient
+    private val context: Context
 ) {
     /**
      * สร้างไฟล์ใบรายงาน .xlsx ใหม่จากต้นแบบใน assets/survey_template.xlsx
@@ -130,14 +134,15 @@ class SurveyExcelExporter(
         runCatching {
             val uriString = session.templateFileUri
                 ?: error("กรุณาเลือกไฟล์รายงาน (.xlsx) ต้นฉบับก่อนส่งออก")
-            val templateUri = Uri.parse(uriString)
+            val templateUri = uriString.toUri()
 
-            val patches = syncClient.buildCellPatches(records, events)
+            val patches = SurveyCellMapper.buildCellPatches(records, events)
 
             val firstRecord = records.firstOrNull()
             val checkInShift = firstRecord?.shiftType ?: SurveyCellMapper.decodeSlot(0).second
             val checkInDay = firstRecord?.dayNumber ?: session.dayNumber
-            val orderedCheckInCells = SurveyCellMapper.getOrderedCheckInCellsForDay(checkInDay, checkInShift)
+            val orderedCheckInCells =
+                SurveyCellMapper.getOrderedCheckInCellsForDay(checkInDay, checkInShift)
             val detailFallbackCell = SurveyCellMapper.getShiftDetailCell(checkInDay, checkInShift)
             val stampText = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
@@ -200,6 +205,10 @@ class SurveyExcelExporter(
         }
     }
 
+    // ──────────────────────────────────────────────────────────────────────────
+    // XML Patching & Helper Functions
+    // ──────────────────────────────────────────────────────────────────────────
+
     private fun patchSheetXml(
         xmlBytes: ByteArray,
         patches: List<CellPatch>,
@@ -234,9 +243,11 @@ class SurveyExcelExporter(
                 duplicateCell != null -> {
                     upsertCell(doc, sheetData, ns, duplicateCell, stampText, isNumber = false)
                 }
+
                 emptyCell != null -> {
                     upsertCell(doc, sheetData, ns, emptyCell, stampText, isNumber = false)
                 }
+
                 detailFallbackCell.isNotBlank() -> {
                     val existingDetail = readCellText(sheetData, detailFallbackCell, sharedStrings)
                     val mergedDetail = if (existingDetail.isBlank()) {
@@ -254,7 +265,14 @@ class SurveyExcelExporter(
                         }
                         parts.joinToString(" | ")
                     }
-                    upsertCell(doc, sheetData, ns, detailFallbackCell, mergedDetail, isNumber = false)
+                    upsertCell(
+                        doc,
+                        sheetData,
+                        ns,
+                        detailFallbackCell,
+                        mergedDetail,
+                        isNumber = false
+                    )
                 }
             }
         }
@@ -299,21 +317,28 @@ class SurveyExcelExporter(
         return list
     }
 
-    private fun readCellText(sheetData: Element, cellRef: String, sharedStrings: List<String>): String {
+    private fun readCellText(
+        sheetData: Element,
+        cellRef: String,
+        sharedStrings: List<String>
+    ): String {
         val rowNum = extractRowNumber(cellRef)
         val rowEl = findRowElement(sheetData, rowNum) ?: return ""
         val cellEl = findCellElement(rowEl, cellRef) ?: return ""
         return when (cellEl.getAttribute("t")) {
             "s" -> {
-                val idx = cellEl.getElementsByTagNameNS("*", "v").item(0)?.textContent?.trim()?.toIntOrNull()
+                val idx = cellEl.getElementsByTagNameNS("*", "v").item(0)?.textContent?.trim()
+                    ?.toIntOrNull()
                 if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
             }
+
             "inlineStr" -> {
                 val tNodes = cellEl.getElementsByTagNameNS("*", "t")
                 buildString {
                     for (i in 0 until tNodes.length) append(tNodes.item(i).textContent.orEmpty())
                 }
             }
+
             else -> cellEl.getElementsByTagNameNS("*", "v").item(0)?.textContent.orEmpty()
         }.trim()
     }
@@ -334,7 +359,8 @@ class SurveyExcelExporter(
         isNumber: Boolean
     ) {
         val rowNum = extractRowNumber(cellRef)
-        val rowEl = findRowElement(sheetData, rowNum) ?: createRowElement(doc, sheetData, ns, rowNum)
+        val rowEl =
+            findRowElement(sheetData, rowNum) ?: createRowElement(doc, sheetData, ns, rowNum)
         val cellEl = findCellElement(rowEl, cellRef) ?: createCellElement(doc, rowEl, ns, cellRef)
 
         // ล้างค่าเดิมออก (คง attribute style 's' เดิมไว้!)
@@ -364,7 +390,12 @@ class SurveyExcelExporter(
         return null
     }
 
-    private fun createRowElement(doc: Document, sheetData: Element, ns: String?, rowNum: Int): Element {
+    private fun createRowElement(
+        doc: Document,
+        sheetData: Element,
+        ns: String?,
+        rowNum: Int
+    ): Element {
         val newRow = doc.createElementNS(ns, "row").apply { setAttribute("r", rowNum.toString()) }
         val rows = sheetData.getElementsByTagNameNS("*", "row")
         for (i in 0 until rows.length) {
@@ -388,7 +419,12 @@ class SurveyExcelExporter(
         return null
     }
 
-    private fun createCellElement(doc: Document, rowEl: Element, ns: String?, cellRef: String): Element {
+    private fun createCellElement(
+        doc: Document,
+        rowEl: Element,
+        ns: String?,
+        cellRef: String
+    ): Element {
         val newCell = doc.createElementNS(ns, "c").apply { setAttribute("r", cellRef) }
         val targetCol = colToIndex(extractColLetters(cellRef))
         val cells = rowEl.getElementsByTagNameNS("*", "c")
