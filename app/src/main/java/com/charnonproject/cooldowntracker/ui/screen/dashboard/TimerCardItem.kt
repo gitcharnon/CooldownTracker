@@ -252,7 +252,7 @@ fun CyberTimerCard(
                                                     targetValue = target,
                                                     animationSpec = spring(
                                                         dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = Spring.StiffnessMedium,
+                                                        stiffness = Spring.StiffnessMedium
                                                     )
                                                 )
                                             }
@@ -268,7 +268,7 @@ fun CyberTimerCard(
                                             }
                                         }
                                 }
-                        } else Modifier,
+                        } else Modifier
                     )
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -373,7 +373,7 @@ fun CyberTimerCard(
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = "รีเซ็ต",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -431,7 +431,7 @@ private fun CompletedCyberOverlay(
                         CyberColors.Cyan.copy(alpha = glowAlpha + 0.35f)
                     )
                 ),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(16.dp)
             )
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
@@ -490,7 +490,7 @@ private fun CompletedCyberOverlay(
                         contentColor = Color(0xFF042F2E)
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -507,7 +507,7 @@ private fun CompletedCyberOverlay(
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -543,7 +543,7 @@ private fun CyberTimerCardPreview() {
             totalDurationMillis = 60 * 60 * 1000L,
             remainingMillis = 42 * 60 * 1000L,
             targetEndTimeEpoch = now + (42 * 60 * 1000L),
-            isAutoRepeat = true,
+            isAutoRepeat = true
         ),
         CooldownTimerModel(
             id = 3L,
