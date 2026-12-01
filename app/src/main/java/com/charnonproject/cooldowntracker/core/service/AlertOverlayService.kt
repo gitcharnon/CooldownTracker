@@ -35,24 +35,14 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import kotlinx.coroutines.delay
-import org.koin.android.ext.android.inject
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-
-/**
- * Project: CooldownTracker
- * File: AlertOverlayService
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 5:37 PM
- * * Update Logs:
- */
-
+import org.koin.android.ext.android.inject
+import kotlin.time.Duration.Companion.milliseconds
 
 class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     private val notificationHelper: NotificationHelper by inject()
-
     private val settingsPreferences: AppSettingsPreferences by inject()
 
     private lateinit var windowManager: WindowManager
@@ -87,7 +77,6 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             return START_NOT_STICKY
         }
 
-        // อ่านค่าตั้งค่าล่าสุดจาก DataStore
         val appSettings = runBlocking { settingsPreferences.settingsFlow.first() }
 
         removePopupView()
@@ -138,7 +127,7 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 140 // เด้งด้านบน-กลางจอ สไตล์ Whoscall
+            y = 140
         }
 
         val view = ComposeView(this).apply {

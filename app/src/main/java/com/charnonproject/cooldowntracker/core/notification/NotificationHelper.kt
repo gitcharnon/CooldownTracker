@@ -159,11 +159,51 @@ class NotificationHelper(private val context: Context) {
             .build()
     }
 
+    fun showSurveyRecordDueAlert(recordId: Long, title: String, subtitle: String) {
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            SURVEY_ALERT_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val ackIntent = PendingIntent.getBroadcast(
+            context,
+            SURVEY_ALERT_NOTIFICATION_ID + 1,
+            Intent(context, TimerAlarmReceiver::class.java).apply {
+                action = TimerAlarmReceiver.ACTION_ACK_SURVEY_ALERT
+                putExtra(TimerAlarmReceiver.EXTRA_SURVEY_RECORD_ID, recordId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERT_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("⏰ ถึงเวลาลงยอด · $title")
+            .setContentText(subtitle.ifBlank { "แตะเพื่อเปิดหน้ากรอกยอดรายชั่วโมง" })
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "รับทราบแล้ว", ackIntent)
+            .build()
+
+        notificationManager.notify(SURVEY_ALERT_NOTIFICATION_ID, notification)
+    }
+
+    fun dismissSurveyAlert() {
+        notificationManager.cancel(SURVEY_ALERT_NOTIFICATION_ID)
+    }
+
     companion object {
         const val CHANNEL_ONGOING_ID = "cooldown_ongoing_channel"
         const val CHANNEL_ALERT_ID = "cooldown_alert_channel_v2"
         const val ONGOING_NOTIFICATION_ID = 1001
         private const val ALERT_NOTIFICATION_BASE_ID = 2000
         const val SIDEBAR_NOTIFICATION_ID = 1002
+        private const val SURVEY_ALERT_NOTIFICATION_ID = 3001
     }
 }

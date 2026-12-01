@@ -3,6 +3,7 @@ package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.SurveyExcelExporter
@@ -26,7 +27,8 @@ class SurveyDashboardViewModel(
     private val repository: SurveyRepository,
     private val settingsPreferences: AppSettingsPreferences,
     private val excelExporter: SurveyExcelExporter,
-    private val excelReader: SurveyExcelReader
+    private val excelReader: SurveyExcelReader,
+    private val alarmScheduler: AlarmScheduler
 ) : ViewModel() {
 
     private val isExporting = MutableStateFlow(false)
@@ -65,6 +67,9 @@ class SurveyDashboardViewModel(
 
     private val _effect = Channel<SurveyDashboardContract.Effect>(Channel.BUFFERED)
     val effect = _effect.receiveAsFlow()
+    init {
+        viewModelScope.launch { syncNextSurveyAlarm() }
+    }
 
     fun onIntent(intent: SurveyDashboardContract.Intent) {
         when (intent) {
@@ -82,6 +87,7 @@ class SurveyDashboardViewModel(
                             fileName = intent.fileName,
                             existingCellMap = parsed.existingCellMap
                         )
+                        syncNextSurveyAlarm()
                         _effect.send(
                             SurveyDashboardContract.Effect.ShowToast(
                                 "ผูกไฟล์ ${intent.fileName} และอัปเดตยอดเดิมเรียบร้อย"
@@ -110,6 +116,7 @@ class SurveyDashboardViewModel(
                         vehicleCol3 = intent.vehicleCol3,
                         remark = intent.remark
                     )
+                    syncNextSurveyAlarm()
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึกยอดเรียบร้อย"))
                 }
             }
@@ -117,6 +124,7 @@ class SurveyDashboardViewModel(
                 val session = state.value.activeSession ?: return
                 viewModelScope.launch {
                     repository.appendOvertimeSlot(session.id, intent.isHalfHour)
+                    syncNextSurveyAlarm()
                     val label = if (intent.isHalfHour) "+30 นาที" else "+1 ชม."
                     _effect.send(SurveyDashboardContract.Effect.ShowToast("เพิ่มรอบต่อเวลา $label แล้ว"))
                 }
@@ -139,7 +147,8 @@ class SurveyDashboardViewModel(
             SurveyDashboardContract.Intent.EndSession -> {
                 viewModelScope.launch {
                     repository.endActiveSession()
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("จบผลัดเรียบร้อย"))
+                    alarmScheduler.cancelSurveyAlarm()
+                    _effect.send(SurveyDashboardContract.Effect.ShowToast("จบงานเรียบร้อย"))
                 }
             }
             SurveyDashboardContract.Intent.ExportAndEndSession -> exportAndEndSession()
@@ -271,10 +280,26 @@ class SurveyDashboardViewModel(
             )
 
             repository.startNewSession(session, prefilledRecords)
+            syncNextSurveyAlarm()
             val stamp = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
             )
             _effect.send(SurveyDashboardContract.Effect.ShowToast("เริ่มผลัดแล้ว · $stamp"))
+        }
+    }
+
+    private suspend fun syncNextSurveyAlarm() {
+        val next = repository.getNextPendingAlarmTarget()
+        if (next != null) {
+            alarmScheduler.scheduleSurveyRecordAlarm(
+                recordId = next.recordId,
+                title = next.title,
+                subtitle = next.subtitle,
+                roleCol = next.roleCol,
+                triggerAtMillis = next.scheduledEpoch
+            )
+        } else {
+            alarmScheduler.cancelSurveyAlarm()
         }
     }
 }

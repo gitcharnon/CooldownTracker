@@ -120,7 +120,8 @@ val appModule = module {
             repository = get(),
             settingsPreferences = get(),
             excelExporter = get(),
-            excelReader = get()
+            excelReader = get(),
+            alarmScheduler = get()
         )
     }
 

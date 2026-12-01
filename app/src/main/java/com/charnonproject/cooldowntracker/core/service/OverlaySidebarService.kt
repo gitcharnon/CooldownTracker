@@ -7,9 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -44,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ServiceCompat
+import androidx.core.graphics.toColorInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -57,6 +63,7 @@ import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
 import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
@@ -67,11 +74,13 @@ import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.PauseTimerUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.StartTimerUseCase
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
+import com.charnonproject.cooldowntracker.ui.screen.surveysidebar.SurveySidebarContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -79,10 +88,6 @@ import timber.log.Timber
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-import com.charnonproject.cooldowntracker.domain.model.AppMode
-import com.charnonproject.cooldowntracker.ui.screen.surveysidebar.SurveySidebarContent
-import kotlin.getValue
-import androidx.core.graphics.toColorInt
 
 private data class SidebarGroupInfo(
     val id: Long,
@@ -115,6 +120,8 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
+    private var alertRingtone: Ringtone? = null
+    private val surveyAlertTrigger = MutableStateFlow(0L)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
@@ -148,7 +155,52 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SURVEY_DUE_ALERT) {
+            val recordId = intent.getLongExtra(EXTRA_SURVEY_RECORD_ID, -1L)
+            val title = intent.getStringExtra(EXTRA_SURVEY_TITLE).orEmpty()
+            val subtitle = intent.getStringExtra(EXTRA_SURVEY_SUBTITLE).orEmpty()
+
+            if (!Settings.canDrawOverlays(this)) {
+                notificationHelper.showSurveyRecordDueAlert(recordId, title, subtitle)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            serviceScope.launch {
+                val appSettings = settingsPreferences.settingsFlow.first()
+                if (!appSettings.isSidebarEnabled) {
+                    settingsPreferences.setSidebarEnabled(true)
+                }
+                playSurveyAlertSoundAndVibrate(
+                    enableSound = appSettings.isSoundEnabled,
+                    enableVibration = appSettings.isVibrationEnabled
+                )
+                surveyAlertTrigger.value = System.currentTimeMillis()
+            }
+        }
         return START_STICKY
+    }
+
+    private fun playSurveyAlertSoundAndVibrate(enableSound: Boolean, enableVibration: Boolean) {
+        if (enableSound) {
+            runCatching {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                alertRingtone?.stop()
+                alertRingtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply { play() }
+            }
+        }
+        if (enableVibration) {
+            runCatching {
+                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                }
+                vibrator.vibrate(VibrationEffect.createOneShot(450L, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -243,6 +295,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                             activeSession?.let { surveyRepository.observeEventsForSession(it.id) }
                                 ?: kotlinx.coroutines.flow.flowOf(emptyList())
                         }.collectAsState(initial = emptyList())
+                        val alertTrigger by surveyAlertTrigger.collectAsState()
 
                         SurveySidebarContent(
                             session = activeSession,
@@ -250,14 +303,29 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                             events = surveyEvents,
                             sidebarSide = settings.sidebarSide,
                             collapsedAlpha = settings.sidebarCollapsedAlpha,
+                            alertTrigger = alertTrigger,
                             onDragY = { deltaY ->
                                 layoutParams.y = (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
                                 windowManager.updateViewLayout(this, layoutParams)
                             },
                             onToggleInputMode = { isInputMode -> setOverlayFocusable(isInputMode) },
                             onSaveHourlyGrid = { recordId, p1, p2, p3, v1, v2, v3, remark ->
+                                alertRingtone?.stop()
+                                notificationHelper.dismissSurveyAlert()
                                 serviceScope.launch {
                                     surveyRepository.recordHourlyGrid(recordId, p1, p2, p3, v1, v2, v3, remark)
+                                    val nextTarget = surveyRepository.getNextPendingAlarmTarget()
+                                    if (nextTarget != null) {
+                                        alarmScheduler.scheduleSurveyRecordAlarm(
+                                            recordId = nextTarget.recordId,
+                                            title = nextTarget.title,
+                                            subtitle = nextTarget.subtitle,
+                                            roleCol = nextTarget.roleCol,
+                                            triggerAtMillis = nextTarget.scheduledEpoch
+                                        )
+                                    } else {
+                                        alarmScheduler.cancelSurveyAlarm()
+                                    }
                                 }
                             },
                             onToggleRealtimeEvent = { eventType ->
@@ -327,7 +395,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                                     }
                                     TimerForegroundService.startService(this@OverlaySidebarService)
                                 }
-                            }, 
+                            },
                             onStartTimer = { id ->
                                 serviceScope.launch {
                                     startTimerUseCase(id)
@@ -351,7 +419,6 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                             }
                         )
                     }
-
                 }
             }
         }
@@ -362,6 +429,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     override fun onDestroy() {
         isRunning = false
+        alertRingtone?.stop()
         lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         serviceScope.cancel()
         composeView?.let { windowManager.removeView(it) }
@@ -388,6 +456,10 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     companion object {
         const val EXTRA_OPEN_ADD_SHEET = "extra_open_add_sheet"
+        const val ACTION_SURVEY_DUE_ALERT = "com.charnonproject.cooldowntracker.ACTION_SURVEY_DUE_ALERT"
+        const val EXTRA_SURVEY_RECORD_ID = "extra_survey_record_id"
+        const val EXTRA_SURVEY_TITLE = "extra_survey_title"
+        const val EXTRA_SURVEY_SUBTITLE = "extra_survey_subtitle"
 
         @Volatile
         var isRunning: Boolean = false
@@ -399,12 +471,36 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
             }
         }
 
+        fun alertSurveyDue(
+            context: Context,
+            recordId: Long,
+            title: String,
+            subtitle: String,
+            onFallbackNotify: () -> Unit = {}
+        ) {
+            val intent = Intent(context, OverlaySidebarService::class.java).apply {
+                action = ACTION_SURVEY_DUE_ALERT
+                putExtra(EXTRA_SURVEY_RECORD_ID, recordId)
+                putExtra(EXTRA_SURVEY_TITLE, title)
+                putExtra(EXTRA_SURVEY_SUBTITLE, subtitle)
+            }
+            runCatching {
+                if (isRunning) {
+                    context.startService(intent)
+                } else {
+                    context.startForegroundService(intent)
+                }
+            }.onFailure { err ->
+                Timber.e(err, "Cannot wake OverlaySidebarService from background, falling back to notification")
+                onFallbackNotify()
+            }
+        }
+
         fun stop(context: Context) {
             context.stopService(Intent(context, OverlaySidebarService::class.java))
         }
     }
 }
-
 @Composable
 private fun SidebarOverlayContent(
     groups: List<SidebarGroupInfo>,

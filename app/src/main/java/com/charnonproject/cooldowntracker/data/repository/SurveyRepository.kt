@@ -32,6 +32,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class SurveyAlarmTarget(
+    val recordId: Long,
+    val title: String,
+    val subtitle: String,
+    val roleCol: Int,
+    val scheduledEpoch: Long
+)
+
 interface SurveyRepository {
     fun observeActiveSession(): Flow<SurveySessionModel?>
     fun observeRecordsForSession(sessionId: Long): Flow<List<SurveyRecordModel>>
@@ -64,6 +72,8 @@ interface SurveyRepository {
         fileName: String,
         existingCellMap: Map<String, String>
     )
+    suspend fun recordSingleColumn(recordId: Long, columnIndex: Int, people: Int?, vehicle: Int?)
+    suspend fun getNextPendingAlarmTarget(): SurveyAlarmTarget?
 }
 
 class SurveyRepositoryImpl(
@@ -403,5 +413,40 @@ class SurveyRepositoryImpl(
                 }
             }
         }
+    }
+
+    override suspend fun recordSingleColumn(
+        recordId: Long,
+        columnIndex: Int,
+        people: Int?,
+        vehicle: Int?
+    ) = withContext(Dispatchers.IO) {
+        val existing = queries.selectRecordById(recordId).executeAsOneOrNull() ?: return@withContext
+        queries.updateRecordGrid(
+            peopleCol1 = if (columnIndex == 1) people?.toLong() ?: existing.peopleCol1 else existing.peopleCol1,
+            peopleCol2 = if (columnIndex == 2) people?.toLong() ?: existing.peopleCol2 else existing.peopleCol2,
+            peopleCol3 = if (columnIndex == 3) people?.toLong() ?: existing.peopleCol3 else existing.peopleCol3,
+            vehicleCol1 = if (columnIndex == 1) vehicle?.toLong() ?: existing.vehicleCol1 else existing.vehicleCol1,
+            vehicleCol2 = if (columnIndex == 2) vehicle?.toLong() ?: existing.vehicleCol2 else existing.vehicleCol2,
+            vehicleCol3 = if (columnIndex == 3) vehicle?.toLong() ?: existing.vehicleCol3 else existing.vehicleCol3,
+            remark = existing.remark,
+            recordedAtEpoch = System.currentTimeMillis(),
+            id = recordId
+        )
+    }
+
+    override suspend fun getNextPendingAlarmTarget(): SurveyAlarmTarget? = withContext(Dispatchers.IO) {
+        val session = queries.selectActiveSession().executeAsOneOrNull()?.toModel() ?: return@withContext null
+        val records = queries.selectRecordsBySession(session.id).executeAsList().map { it.toModel() }
+        val now = System.currentTimeMillis()
+        val next = records.firstOrNull { !it.isRecorded && it.scheduledEpoch > now } ?: return@withContext null
+        val timeStr = SimpleDateFormat("HH:mm", Locale.US).format(Date(next.scheduledEpoch))
+        SurveyAlarmTarget(
+            recordId = next.id,
+            title = "$timeStr · วันที่ ${next.dayNumber} ${next.shiftType.displayName} ชม.${next.hourIndex}",
+            subtitle = "${session.siteName} · ${session.defaultRole.shortLabel}",
+            roleCol = session.defaultRole.columnIndex,
+            scheduledEpoch = next.scheduledEpoch
+        )
     }
 }

@@ -49,6 +49,7 @@ private val HudAmber = Color(0xFFF59E0B)
 
 @Composable
 fun SurveySidebarContent(
+    alertTrigger: Long = 0L,
     session: SurveySessionModel?,
     records: List<SurveyRecordModel>,
     events: List<SurveyEventLogModel>,
@@ -69,6 +70,14 @@ fun SurveySidebarContent(
     var isExpanded by remember { mutableStateOf(false) }
     var isQuickLogMode by remember { mutableStateOf(false) }
     var isSpecialNoteMode by remember { mutableStateOf(false) }
+
+    LaunchedEffect(alertTrigger) {
+        if (alertTrigger > 0L) {
+            isExpanded = true
+            isSpecialNoteMode = false
+            isQuickLogMode = true
+        }
+    }
 
     LaunchedEffect(isExpanded, isQuickLogMode, isSpecialNoteMode) {
         onToggleInputMode(isExpanded && (isQuickLogMode || isSpecialNoteMode))
@@ -109,8 +118,13 @@ fun SurveySidebarContent(
             isDue -> "🔔 ลงยอด"
             hasOngoingEvent -> "⏱ ●${ongoingByType.size}"
             remaining != null -> {
-                val mins = (remaining / 60_000L).coerceAtMost(99)
-                "📊 ${mins}น."
+                if (remaining < 60_000L) {
+                    val secs = ((remaining + 999L) / 1000L).coerceIn(1L, 59L)
+                    "📊 ${secs}วิ"
+                } else {
+                    val mins = (remaining / 60_000L).coerceAtMost(99)
+                    "📊 ${mins}น."
+                }
             }
             else -> "✓ ครบ"
         }
@@ -206,7 +220,7 @@ fun SurveySidebarContent(
                         modifier = Modifier.padding(vertical = 8.dp)
                     ) {
                         Text(
-                            text = "ยังไม่ได้เริ่มกะในโหมด Field Survey",
+                            text = "ยังไม่ได้เริ่มผลัดในโหมด Field Survey",
                             color = Color(0xFF94A3B8),
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -218,7 +232,7 @@ fun SurveySidebarContent(
                             colors = ButtonDefaults.buttonColors(containerColor = HudTeal),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("เปิดแอปเพื่อตั้งค่ากะ", color = Color.White)
+                            Text("เปิดแอปเพื่อตั้งค่าผลัด", color = Color.White)
                         }
                     }
                 }
@@ -309,7 +323,7 @@ fun SurveySidebarContent(
                             }
                         } else {
                             Text(
-                                text = "✓ ลงยอดครบทุกชั่วโมงในกะแล้ว",
+                                text = "✓ ลงยอดครบทุกชั่วโมงในผลัดแล้ว",
                                 color = HudNeon,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold

@@ -3,6 +3,7 @@ package com.charnonproject.cooldowntracker.core.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.charnonproject.cooldowntracker.data.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ class BootCompletedReceiver : BroadcastReceiver(), KoinComponent {
     private val repository: TimerRepository by inject()
     private val alarmScheduler: AlarmScheduler by inject()
     private val handleTimerExpiredUseCase: HandleTimerExpiredUseCase by inject()
+    private val surveyRepository: SurveyRepository by inject()
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
@@ -49,6 +51,18 @@ class BootCompletedReceiver : BroadcastReceiver(), KoinComponent {
                         alarmScheduler.scheduleExactAlarm(timer.id, timer.title, targetEnd)
                     }
                 }
+
+                val surveyTarget = surveyRepository.getNextPendingAlarmTarget()
+                if (surveyTarget != null) {
+                    alarmScheduler.scheduleSurveyRecordAlarm(
+                        recordId = surveyTarget.recordId,
+                        title = surveyTarget.title,
+                        subtitle = surveyTarget.subtitle,
+                        roleCol = surveyTarget.roleCol,
+                        triggerAtMillis = surveyTarget.scheduledEpoch
+                    )
+                }
+
             } finally {
                 pendingResult.finish()
             }
