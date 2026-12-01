@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.VibrationEffect
@@ -82,7 +83,8 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         removePopupView()
         playAlertSoundAndVibrate(
             enableSound = appSettings.isSoundEnabled,
-            enableVibration = appSettings.isVibrationEnabled
+            enableVibration = appSettings.isVibrationEnabled,
+            soundUri = appSettings.alertSoundUri
         )
         showAlertPopup(
             timerId = timerId,
@@ -93,10 +95,15 @@ class AlertOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         return START_NOT_STICKY
     }
 
-    private fun playAlertSoundAndVibrate(enableSound: Boolean, enableVibration: Boolean) {
+    private fun playAlertSoundAndVibrate(
+        enableSound: Boolean,
+        enableVibration: Boolean,
+        soundUri: String?
+    ) {
         if (enableSound) {
             runCatching {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val uri = soundUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ringtone?.stop()
                 ringtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply { play() }

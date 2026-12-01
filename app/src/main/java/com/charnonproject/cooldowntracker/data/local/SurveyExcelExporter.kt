@@ -99,10 +99,7 @@ class SurveyExcelExporter(
                             val finalBytes = if (entryName == "xl/worksheets/sheet1.xml") {
                                 patchSheetXml(
                                     xmlBytes = entryBytes,
-                                    patches = headerPatches,
-                                    checkInCell1 = "",
-                                    checkInCell2 = "",
-                                    stampText = ""
+                                    patches = headerPatches
                                 )
                             } else {
                                 entryBytes
@@ -140,7 +137,8 @@ class SurveyExcelExporter(
             val firstRecord = records.firstOrNull()
             val checkInShift = firstRecord?.shiftType ?: SurveyCellMapper.decodeSlot(0).second
             val checkInDay = firstRecord?.dayNumber ?: session.dayNumber
-            val (checkInCell1, checkInCell2) = SurveyCellMapper.getCheckInCells(checkInDay, checkInShift)
+            val orderedCheckInCells = SurveyCellMapper.getOrderedCheckInCellsForDay(checkInDay, checkInShift)
+            val detailFallbackCell = SurveyCellMapper.getShiftDetailCell(checkInDay, checkInShift)
             val stampText = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
             )
@@ -156,33 +154,41 @@ class SurveyExcelExporter(
             val inputStream = context.contentResolver.openInputStream(templateUri)
                 ?: error("ไม่สามารถเปิดไฟล์ต้นฉบับได้ กรุณาเลือกไฟล์ใหม่อีกครั้ง")
 
+            val zipEntries = LinkedHashMap<String, ByteArray>()
             inputStream.use { rawIn ->
                 ZipInputStream(rawIn).use { zis ->
-                    ZipOutputStream(FileOutputStream(outFile)).use { zos ->
-                        var entry: ZipEntry? = zis.nextEntry
-                        while (entry != null) {
-                            val entryName = entry.name
-                            val entryBytes = zis.readBytes()
-
-                            val finalBytes = if (entryName == "xl/worksheets/sheet1.xml") {
-                                patchSheetXml(
-                                    xmlBytes = entryBytes,
-                                    patches = patches,
-                                    checkInCell1 = checkInCell1,
-                                    checkInCell2 = checkInCell2,
-                                    stampText = stampText
-                                )
-                            } else {
-                                entryBytes
-                            }
-
-                            zos.putNextEntry(ZipEntry(entryName))
-                            zos.write(finalBytes)
-                            zos.closeEntry()
-                            zis.closeEntry()
-                            entry = zis.nextEntry
-                        }
+                    var entry: ZipEntry? = zis.nextEntry
+                    while (entry != null) {
+                        zipEntries[entry.name] = zis.readBytes()
+                        zis.closeEntry()
+                        entry = zis.nextEntry
                     }
+                }
+            }
+
+            val sharedStrings = zipEntries["xl/sharedStrings.xml"]
+                ?.let { parseSharedStrings(it) }
+                .orEmpty()
+
+            ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+                zipEntries.forEach { (entryName, entryBytes) ->
+                    val finalBytes = if (entryName == "xl/worksheets/sheet1.xml") {
+                        patchSheetXml(
+                            xmlBytes = entryBytes,
+                            patches = patches,
+                            sharedStrings = sharedStrings,
+                            orderedCheckInCells = orderedCheckInCells,
+                            detailFallbackCell = detailFallbackCell,
+                            workerName = session.workerName,
+                            stampText = stampText
+                        )
+                    } else {
+                        entryBytes
+                    }
+
+                    zos.putNextEntry(ZipEntry(entryName))
+                    zos.write(finalBytes)
+                    zos.closeEntry()
                 }
             }
 
@@ -197,9 +203,11 @@ class SurveyExcelExporter(
     private fun patchSheetXml(
         xmlBytes: ByteArray,
         patches: List<CellPatch>,
-        checkInCell1: String,
-        checkInCell2: String,
-        stampText: String
+        sharedStrings: List<String> = emptyList(),
+        orderedCheckInCells: List<String> = emptyList(),
+        detailFallbackCell: String = "",
+        workerName: String = "",
+        stampText: String = ""
     ): ByteArray {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
@@ -210,14 +218,45 @@ class SurveyExcelExporter(
 
         val ns = sheetData.namespaceURI
 
-        // 1. เช็กช่องลงชื่อช่องแรกก่อน (ถ้ามีชื่อเพื่อนอยู่แล้วให้ลงช่องที่ 2 กันเขียนทับ)
-        if (stampText.isNotBlank() && checkInCell1.isNotBlank()) {
-            val targetCheckInCell = if (isCellEmpty(sheetData, checkInCell1)) {
-                checkInCell1
-            } else {
-                checkInCell2
+        // 1. ลงชื่อตอกบัตรตามลำดับ: ซ้ำชื่อเดิม(ทับเลย) -> ว่างในผลัดนี้ -> ว่างในผลัดอื่น -> ช่องรายละเอียดท้ายผลัด
+        if (stampText.isNotBlank() && orderedCheckInCells.isNotEmpty()) {
+            val existingMap = orderedCheckInCells.associateWith { ref ->
+                readCellText(sheetData, ref, sharedStrings)
             }
-            upsertCell(doc, sheetData, ns, targetCheckInCell, stampText, isNumber = false)
+            val duplicateCell = orderedCheckInCells.firstOrNull { ref ->
+                containsWorkerName(existingMap[ref].orEmpty(), workerName)
+            }
+            val emptyCell = orderedCheckInCells.firstOrNull { ref ->
+                existingMap[ref].isNullOrBlank()
+            }
+
+            when {
+                duplicateCell != null -> {
+                    upsertCell(doc, sheetData, ns, duplicateCell, stampText, isNumber = false)
+                }
+                emptyCell != null -> {
+                    upsertCell(doc, sheetData, ns, emptyCell, stampText, isNumber = false)
+                }
+                detailFallbackCell.isNotBlank() -> {
+                    val existingDetail = readCellText(sheetData, detailFallbackCell, sharedStrings)
+                    val mergedDetail = if (existingDetail.isBlank()) {
+                        stampText
+                    } else {
+                        val parts = existingDetail.split(" | ")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .toMutableList()
+                        val dupIdx = parts.indexOfFirst { containsWorkerName(it, workerName) }
+                        if (dupIdx >= 0) {
+                            parts[dupIdx] = stampText
+                        } else {
+                            parts.add(stampText)
+                        }
+                        parts.joinToString(" | ")
+                    }
+                    upsertCell(doc, sheetData, ns, detailFallbackCell, mergedDetail, isNumber = false)
+                }
+            }
         }
 
         // 2. เขียนทับเฉพาะเซลล์ข้อมูล (หัวตาราง / คน / รถ / หมายเหตุ / เหตุการณ์แถว 48-53)
@@ -243,12 +282,47 @@ class SurveyExcelExporter(
         return out.toByteArray()
     }
 
-    private fun isCellEmpty(sheetData: Element, cellRef: String): Boolean {
+    private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
+        val siNodes = doc.getElementsByTagNameNS("*", "si")
+        val list = ArrayList<String>(siNodes.length)
+        for (i in 0 until siNodes.length) {
+            val siEl = siNodes.item(i) as? Element ?: continue
+            val tNodes = siEl.getElementsByTagNameNS("*", "t")
+            val sb = StringBuilder()
+            for (j in 0 until tNodes.length) {
+                sb.append(tNodes.item(j).textContent.orEmpty())
+            }
+            list.add(sb.toString())
+        }
+        return list
+    }
+
+    private fun readCellText(sheetData: Element, cellRef: String, sharedStrings: List<String>): String {
         val rowNum = extractRowNumber(cellRef)
-        val rowEl = findRowElement(sheetData, rowNum) ?: return true
-        val cellEl = findCellElement(rowEl, cellRef) ?: return true
-        val text = cellEl.textContent?.trim().orEmpty()
-        return text.isEmpty()
+        val rowEl = findRowElement(sheetData, rowNum) ?: return ""
+        val cellEl = findCellElement(rowEl, cellRef) ?: return ""
+        return when (cellEl.getAttribute("t")) {
+            "s" -> {
+                val idx = cellEl.getElementsByTagNameNS("*", "v").item(0)?.textContent?.trim()?.toIntOrNull()
+                if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
+            }
+            "inlineStr" -> {
+                val tNodes = cellEl.getElementsByTagNameNS("*", "t")
+                buildString {
+                    for (i in 0 until tNodes.length) append(tNodes.item(i).textContent.orEmpty())
+                }
+            }
+            else -> cellEl.getElementsByTagNameNS("*", "v").item(0)?.textContent.orEmpty()
+        }.trim()
+    }
+
+    private fun containsWorkerName(cellText: String, workerName: String): Boolean {
+        val cleanName = workerName.trim().replace(Regex("\\s+"), " ")
+        if (cleanName.isEmpty() || cellText.isBlank()) return false
+        val cleanCell = cellText.trim().replace(Regex("\\s+"), " ")
+        return cleanCell.contains(cleanName, ignoreCase = true)
     }
 
     private fun upsertCell(

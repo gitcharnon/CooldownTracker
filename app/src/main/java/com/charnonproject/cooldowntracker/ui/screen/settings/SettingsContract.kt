@@ -28,6 +28,7 @@ interface SettingsContract {
         data class ToggleVibration(val enabled: Boolean) : Intent
         data object ClearCompletedTimers : Intent
         data class ChangeThemeMode(val mode: AppThemeMode) : Intent
+        data class ChangeAlertSound(val uri: String?, val title: String) : Intent
     }
 
     sealed interface Effect {

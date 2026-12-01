@@ -3,9 +3,9 @@ package com.charnonproject.cooldowntracker.data.repository
 /**
  * Project: CooldownTracker
  * File: SurveyRepository
- * * Description: [...]
- * * Created by lakec on 11/25/2026 at 3:18 PM
- * * Update Logs:
+ * Description: [...]
+ * Created by lakec on 11/25/2026 at 3:18 PM
+ * Update Logs:
  */
 
 import app.cash.sqldelight.coroutines.asFlow
@@ -45,7 +45,11 @@ interface SurveyRepository {
     fun observeRecordsForSession(sessionId: Long): Flow<List<SurveyRecordModel>>
     fun observeEventsForSession(sessionId: Long): Flow<List<SurveyEventLogModel>>
 
-    suspend fun startNewSession(session: SurveySessionModel, records: List<SurveyRecordModel>): Long
+    suspend fun startNewSession(
+        session: SurveySessionModel,
+        records: List<SurveyRecordModel>,
+        initialEvents: List<SurveyEventLogModel> = emptyList()
+    ): Long
     suspend fun updateSessionTemplate(sessionId: Long, uri: String?, fileName: String?): QueryResult<Long>
     suspend fun recordHourlyGrid(
         recordId: Long,
@@ -100,7 +104,8 @@ class SurveyRepositoryImpl(
 
     override suspend fun startNewSession(
         session: SurveySessionModel,
-        records: List<SurveyRecordModel>
+        records: List<SurveyRecordModel>,
+        initialEvents: List<SurveyEventLogModel>
     ): Long = withContext(Dispatchers.IO) {
         var newSessionId = 0L
         queries.transaction {
@@ -141,6 +146,19 @@ class SurveyRepositoryImpl(
                     isRecorded = if (rec.isRecorded) 1L else 0L,
                     syncStatus = rec.syncStatus.name,
                     recordedAtEpoch = rec.recordedAtEpoch
+                )
+            }
+
+            initialEvents.forEach { ev ->
+                queries.insertEventLog(
+                    sessionId = newSessionId,
+                    dayNumber = ev.dayNumber.toLong(),
+                    eventType = ev.eventType.name,
+                    startEpoch = ev.startEpoch,
+                    endEpoch = ev.endEpoch,
+                    note = ev.note,
+                    targetCell = ev.targetCell,
+                    syncStatus = ev.syncStatus.name
                 )
             }
         }
@@ -335,6 +353,7 @@ class SurveyRepositoryImpl(
         targetCell = targetCell,
         syncStatus = runCatching { SurveySyncStatus.valueOf(syncStatus) }.getOrDefault(SurveySyncStatus.PENDING)
     )
+
     override suspend fun updateWebhookUrl(sessionId: Long, url: String?) =
         withContext(Dispatchers.IO) {
             queries.updateSessionWebhookUrl(url?.trim()?.ifBlank { null }, sessionId)
@@ -357,6 +376,12 @@ class SurveyRepositoryImpl(
     ) = withContext(Dispatchers.IO) {
         val session = queries.selectActiveSession().executeAsOneOrNull() ?: return@withContext
         val currentRecords = queries.selectRecordsBySession(sessionId).executeAsList()
+        val existingEvents = queries.selectEventsBySession(sessionId).executeAsList()
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
+        val importedEvents = SurveyCellMapper.parseEventsFromCellMap(
+            cellMap = existingCellMap,
+            referenceEpoch = System.currentTimeMillis()
+        )
         val myRole = runCatching { SurveyRole.valueOf(session.defaultRole) }
             .getOrDefault(SurveyRole.ROLE_12H)
 
@@ -410,6 +435,27 @@ class SurveyRepositoryImpl(
                         isRecorded = mergedIsRecorded,
                         id = rec.id
                     )
+                }
+
+                importedEvents.forEach { ev ->
+                    val evTimeStr = timeFmt.format(Date(ev.startEpoch))
+                    val alreadyExists = existingEvents.any { old ->
+                        old.targetCell == ev.targetCell &&
+                                (timeFmt.format(Date(old.startEpoch)) == evTimeStr ||
+                                        (ev.endEpoch == null && old.endEpoch == null && old.eventType == ev.eventType.name))
+                    }
+                    if (!alreadyExists) {
+                        queries.insertEventLog(
+                            sessionId = sessionId,
+                            dayNumber = ev.dayNumber.toLong(),
+                            eventType = ev.eventType.name,
+                            startEpoch = ev.startEpoch,
+                            endEpoch = ev.endEpoch,
+                            note = ev.note,
+                            targetCell = ev.targetCell,
+                            syncStatus = ev.syncStatus.name
+                        )
+                    }
                 }
             }
         }

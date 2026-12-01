@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -173,7 +174,8 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                 }
                 playSurveyAlertSoundAndVibrate(
                     enableSound = appSettings.isSoundEnabled,
-                    enableVibration = appSettings.isVibrationEnabled
+                    enableVibration = appSettings.isVibrationEnabled,
+                    soundUri = appSettings.alertSoundUri
                 )
                 surveyAlertTrigger.value = System.currentTimeMillis()
             }
@@ -181,10 +183,15 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
         return START_STICKY
     }
 
-    private fun playSurveyAlertSoundAndVibrate(enableSound: Boolean, enableVibration: Boolean) {
+    private fun playSurveyAlertSoundAndVibrate(
+        enableSound: Boolean,
+        enableVibration: Boolean,
+        soundUri: String?
+    ) {
         if (enableSound) {
             runCatching {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val uri = soundUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 alertRingtone?.stop()
                 alertRingtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply { play() }

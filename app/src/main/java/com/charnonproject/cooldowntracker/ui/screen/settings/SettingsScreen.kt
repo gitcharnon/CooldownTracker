@@ -1,13 +1,18 @@
 package com.charnonproject.cooldowntracker.ui.screen.settings
 
+import android.app.Activity
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,14 +34,6 @@ import com.charnonproject.cooldowntracker.domain.model.SidebarSide
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
-/**
- * Project: CooldownTracker
- * File: SettingsScreen
- * * Description: [...]
- * * Created by lakec on 11/19/2026 at 7:38 PM
- * * Update Logs:
- */
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +53,37 @@ fun SettingsScreen(
         hasOverlayPermission = Settings.canDrawOverlays(context)
         hasExactAlarmPermission = checkExactAlarmPermission(context)
         isIgnoringBattery = checkBatteryOptimization(context)
+    }
+
+    var previewRingtone by remember { mutableStateOf<Ringtone?>(null) }
+    var isPreviewPlaying by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewRingtone?.stop()
+            previewRingtone = null
+        }
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedUri = result.data?.getParcelableExtra(
+                RingtoneManager.EXTRA_RINGTONE_PICKED_URI,
+                Uri::class.java
+            )
+            val title = if (pickedUri != null) {
+                runCatching {
+                    RingtoneManager.getRingtone(context, pickedUri)?.getTitle(context)
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "เสียงที่เลือก"
+            } else {
+                "เสียงเริ่มต้นของระบบ"
+            }
+            previewRingtone?.stop()
+            isPreviewPlaying = false
+            viewModel.onIntent(SettingsContract.Intent.ChangeAlertSound(pickedUri?.toString(), title))
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -124,8 +152,9 @@ fun SettingsScreen(
                     }
                 }
             }
+
             // หมวด 1: การแจ้งเตือนและเสียง
-            SettingsSectionTitle("1. การแจ้งเตือนเมื่อหมดคูลดาวน์")
+            SettingsSectionTitle("1. การแจ้งเตือนและเสียง")
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -149,14 +178,84 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         title = "เสียงแจ้งเตือน",
-                        subtitle = "เล่นเสียงแจ้งเตือนของระบบเมื่อหมดเวลา",
+                        subtitle = "เล่นเสียงแจ้งเตือนเมื่อครบเวลาคูลดาวน์หรือรอบลงยอด",
                         checked = state.settings.isSoundEnabled,
-                        onCheckedChange = { viewModel.onIntent(SettingsContract.Intent.ToggleSound(it)) }
+                        onCheckedChange = {
+                            if (!it) {
+                                previewRingtone?.stop()
+                                isPreviewPlaying = false
+                            }
+                            viewModel.onIntent(SettingsContract.Intent.ToggleSound(it))
+                        }
                     )
+
+                    if (state.settings.isSoundEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("เสียงที่ใช้ตอนนี้", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = state.settings.alertSoundTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isPreviewPlaying) {
+                                            previewRingtone?.stop()
+                                            isPreviewPlaying = false
+                                        } else {
+                                            val uri = state.settings.alertSoundUri?.let { Uri.parse(it) }
+                                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                                            runCatching {
+                                                previewRingtone?.stop()
+                                                previewRingtone = RingtoneManager.getRingtone(context, uri)?.apply {
+                                                    play()
+                                                }
+                                                isPreviewPlaying = true
+                                            }
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(if (isPreviewPlaying) "หยุด" else "ฟัง")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        previewRingtone?.stop()
+                                        isPreviewPlaying = false
+                                        val existingUri = state.settings.alertSoundUri?.let { Uri.parse(it) }
+                                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                        val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                            putExtra(
+                                                RingtoneManager.EXTRA_RINGTONE_TYPE,
+                                                RingtoneManager.TYPE_NOTIFICATION or RingtoneManager.TYPE_ALARM
+                                            )
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "เลือกเสียงแจ้งเตือน")
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri)
+                                        }
+                                        ringtonePickerLauncher.launch(pickerIntent)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text("เลือกเสียง")
+                                }
+                            }
+                        }
+                    }
 
                     SettingsSwitchRow(
                         title = "การสั่นเตือน",
-                        subtitle = "สั่นเตือนเมื่อป๊อปอัปเด้งขึ้นหน้าจอ",
+                        subtitle = "สั่นเตือนเมื่อป๊อปอัปหรือแถบลอยแจ้งเตือนเด้งขึ้น",
                         checked = state.settings.isVibrationEnabled,
                         onCheckedChange = { viewModel.onIntent(SettingsContract.Intent.ToggleVibration(it)) }
                     )

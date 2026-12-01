@@ -67,6 +67,7 @@ class SurveyDashboardViewModel(
 
     private val _effect = Channel<SurveyDashboardContract.Effect>(Channel.BUFFERED)
     val effect = _effect.receiveAsFlow()
+
     init {
         viewModelScope.launch { syncNextSurveyAlarm() }
     }
@@ -263,6 +264,15 @@ class SurveyDashboardViewModel(
                 }
             }
 
+            val initialEvents = if (cellMap.isEmpty()) {
+                emptyList()
+            } else {
+                SurveyCellMapper.parseEventsFromCellMap(
+                    cellMap = cellMap,
+                    referenceEpoch = maxOf(timeRange.first, System.currentTimeMillis())
+                )
+            }
+
             val session = SurveySessionModel(
                 siteCode = intent.siteCode.trim().ifBlank { "SITE-01" },
                 siteName = intent.siteName.trim().ifBlank { "ไซต์หน้างาน" },
@@ -279,7 +289,7 @@ class SurveyDashboardViewModel(
                 isActive = true
             )
 
-            repository.startNewSession(session, prefilledRecords)
+            repository.startNewSession(session, prefilledRecords, initialEvents)
             syncNextSurveyAlarm()
             val stamp = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch

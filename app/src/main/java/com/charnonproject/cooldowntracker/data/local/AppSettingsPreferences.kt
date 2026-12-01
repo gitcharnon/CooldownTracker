@@ -32,6 +32,7 @@ class AppSettingsPreferences(context: Context) {
         val modeName = prefs[KEY_ACTIVE_MODE] ?: AppMode.COOLDOWN.name
         val sideName = prefs[KEY_SIDEBAR_SIDE] ?: SidebarSide.RIGHT.name
         val themeName = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
+
         AppSettings(
             activeMode = runCatching { AppMode.valueOf(modeName) }.getOrDefault(AppMode.COOLDOWN),
             themeMode = runCatching { AppThemeMode.valueOf(themeName) }.getOrDefault(AppThemeMode.SYSTEM),
@@ -40,7 +41,9 @@ class AppSettingsPreferences(context: Context) {
             sidebarCollapsedAlpha = (prefs[KEY_SIDEBAR_ALPHA] ?: 0.85f).coerceIn(0.3f, 1.0f),
             popupDurationSeconds = prefs[KEY_POPUP_DURATION] ?: 6,
             isSoundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
-            isVibrationEnabled = prefs[KEY_VIBRATION_ENABLED] ?: true
+            isVibrationEnabled = prefs[KEY_VIBRATION_ENABLED] ?: true,
+            alertSoundUri = prefs[KEY_ALERT_SOUND_URI],
+            alertSoundTitle = prefs[KEY_ALERT_SOUND_TITLE] ?: "เสียงเริ่มต้นของระบบ"
         )
     }
 
@@ -123,6 +126,17 @@ class AppSettingsPreferences(context: Context) {
         dataStore.edit { it[KEY_THEME_MODE] = mode.name }
     }
 
+    suspend fun setAlertSound(uri: String?, title: String) {
+        dataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) {
+                prefs.remove(KEY_ALERT_SOUND_URI)
+            } else {
+                prefs[KEY_ALERT_SOUND_URI] = uri
+            }
+            prefs[KEY_ALERT_SOUND_TITLE] = title.ifBlank { "เสียงเริ่มต้นของระบบ" }
+        }
+    }
+
     companion object {
         private const val PROFILE_DELIMITER = "||"
         private val KEY_ACTIVE_MODE = stringPreferencesKey("active_mode")
@@ -134,5 +148,7 @@ class AppSettingsPreferences(context: Context) {
         private val KEY_VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_WORKER_NAME_HISTORY = stringPreferencesKey("worker_name_history")
+        private val KEY_ALERT_SOUND_URI = stringPreferencesKey("alert_sound_uri")
+        private val KEY_ALERT_SOUND_TITLE = stringPreferencesKey("alert_sound_title")
     }
 }

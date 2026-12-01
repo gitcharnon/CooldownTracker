@@ -13,6 +13,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
+import com.charnonproject.cooldowntracker.domain.model.SurveySyncStatus
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -87,6 +88,26 @@ object SurveyCellMapper {
             SurveyShiftType.AFTERNOON -> "${col}19" to "${col}20"
             SurveyShiftType.NIGHT -> "${col}33" to "${col}34"
         }
+    }
+
+    /** พิกัดช่องลงชื่อทั้งหมดของวันนั้น โดยเรียงผลัดปัจจุบันขึ้นก่อน แล้วตามด้วยผลัดอื่น */
+    fun getOrderedCheckInCellsForDay(dayNumber: Int, preferredShift: SurveyShiftType): List<String> {
+        val orderedShifts = listOf(preferredShift) + SurveyShiftType.entries.filter { it != preferredShift }
+        return orderedShifts.flatMap { shift ->
+            val (c1, c2) = getCheckInCells(dayNumber, shift)
+            listOf(c1, c2)
+        }
+    }
+
+    /** พิกัดช่อง "รายละเอียด" ท้ายผลัด (แถว 18 / 32 / 47) สำหรับลงชื่อสำรองเมื่อช่องตอกบัตรเต็มทุกผลัด */
+    fun getShiftDetailCell(dayNumber: Int, shiftType: SurveyShiftType): String {
+        val col = if (dayNumber == 1) "C" else "M"
+        val row = when (shiftType) {
+            SurveyShiftType.MORNING -> 18
+            SurveyShiftType.AFTERNOON -> 32
+            SurveyShiftType.NIGHT -> 47
+        }
+        return "$col$row"
     }
 
     /** พิกัดช่องเหตุการณ์เรียลไทม์ แถว 48–53 */
@@ -191,5 +212,123 @@ object SurveyCellMapper {
 
         val endEpoch = records.lastOrNull()?.scheduledEpoch ?: (startEpoch + durationHours * 3_600_000L)
         return (startEpoch to endEpoch) to records
+    }
+
+    /**
+     * แกะเหตุการณ์เดิมจากเซลล์ C48..C53 (วันที่ 1) และ M48..M53 (วันที่ 2)
+     * รองรับทั้งรูปแบบจากแอป ("08:15-09:30", "14:20-...") และที่กรอกมือ ("08.15 - 09.30", "14.20 -", "14:20")
+     * - หากไม่มีเวลาปิด (เช่น "14.20 -" หรือ "14:20-...") -> endEpoch = null (ปุ่มจะไฮไลต์ค้างให้กดปิดต่อ)
+     * - BREAK (พัก/ห้องน้ำ) นำเข้าเฉพาะรอบที่ปิดแล้ว เพื่อไม่ให้ค้างข้ามผลัด
+     */
+    fun parseEventsFromCellMap(
+        cellMap: Map<String, String>,
+        referenceEpoch: Long
+    ): List<SurveyEventLogModel> {
+        if (cellMap.isEmpty()) return emptyList()
+
+        val result = mutableListOf<SurveyEventLogModel>()
+        val rangeRegex = Regex("""(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*[-–—]\s*(?:(\d{1,2})\s*[:.]\s*(\d{2}))?)?""")
+        val leadingTimeRegex = Regex("""^\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*(.*)$""")
+
+        for (day in listOf(1, 2)) {
+            for (eventType in SurveyEventType.entries) {
+                val cell = getEventCell(day, eventType)
+                val raw = cellMap[cell]?.trim().orEmpty()
+                if (raw.isEmpty()) continue
+
+                if (!eventType.isToggle) {
+                    val chunks = raw.split(Regex("[,;\n]+")).map { it.trim() }.filter { it.isNotEmpty() }
+                    chunks.forEachIndexed { idx, chunk ->
+                        val m = leadingTimeRegex.find(chunk)
+                        val startEpoch: Long
+                        val noteText: String
+                        if (m != null) {
+                            val h = m.groupValues[1].toIntOrNull()
+                            val min = m.groupValues[2].toIntOrNull()
+                            if (h != null && min != null && h in 0..23 && min in 0..59) {
+                                startEpoch = resolveImportedTime(referenceEpoch, h, min)
+                                noteText = m.groupValues[3].trim().ifEmpty { chunk }
+                            } else {
+                                startEpoch = referenceEpoch - ((chunks.size - idx) * 60_000L)
+                                noteText = chunk
+                            }
+                        } else {
+                            startEpoch = referenceEpoch - ((chunks.size - idx) * 60_000L)
+                            noteText = chunk
+                        }
+                        result.add(
+                            SurveyEventLogModel(
+                                dayNumber = day,
+                                eventType = eventType,
+                                startEpoch = startEpoch,
+                                endEpoch = startEpoch,
+                                note = noteText,
+                                targetCell = cell,
+                                syncStatus = SurveySyncStatus.SYNCED
+                            )
+                        )
+                    }
+                    continue
+                }
+
+                rangeRegex.findAll(raw).forEach { m ->
+                    val startH = m.groupValues[1].toIntOrNull() ?: return@forEach
+                    val startM = m.groupValues[2].toIntOrNull() ?: return@forEach
+                    if (startH !in 0..23 || startM !in 0..59) return@forEach
+
+                    val endHStr = m.groupValues[3]
+                    val endMStr = m.groupValues[4]
+                    val startEpoch = resolveImportedTime(referenceEpoch, startH, startM)
+
+                    val endEpoch: Long? = if (endHStr.isNotEmpty() && endMStr.isNotEmpty()) {
+                        val endH = endHStr.toIntOrNull()
+                        val endM = endMStr.toIntOrNull()
+                        if (endH != null && endM != null && endH in 0..23 && endM in 0..59) {
+                            var candidateEnd = resolveImportedTime(referenceEpoch, endH, endM)
+                            if (candidateEnd < startEpoch) {
+                                candidateEnd += 24 * 3_600_000L
+                            }
+                            candidateEnd
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+
+                    if (eventType == SurveyEventType.BREAK && endEpoch == null) {
+                        return@forEach
+                    }
+
+                    result.add(
+                        SurveyEventLogModel(
+                            dayNumber = day,
+                            eventType = eventType,
+                            startEpoch = startEpoch,
+                            endEpoch = endEpoch,
+                            note = null,
+                            targetCell = cell,
+                            syncStatus = SurveySyncStatus.SYNCED
+                        )
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    private fun resolveImportedTime(referenceEpoch: Long, hour: Int, minute: Int): Long {
+        val cutoff = referenceEpoch + 30 * 60_000L
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = referenceEpoch
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis > cutoff) {
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return cal.timeInMillis
     }
 }

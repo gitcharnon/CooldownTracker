@@ -83,6 +83,9 @@ class SettingsViewModel(
                 is SettingsContract.Intent.ChangeThemeMode -> {
                     settingsPreferences.setThemeMode(intent.mode)
                 }
+                is SettingsContract.Intent.ChangeAlertSound -> {
+                    settingsPreferences.setAlertSound(intent.uri, intent.title)
+                }
             }
         }
     }

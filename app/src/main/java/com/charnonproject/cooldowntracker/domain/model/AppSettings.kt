@@ -33,5 +33,7 @@ data class AppSettings(
     val sidebarCollapsedAlpha: Float = 0.85f,
     val popupDurationSeconds: Int = 6,
     val isSoundEnabled: Boolean = true,
-    val isVibrationEnabled: Boolean = true
+    val isVibrationEnabled: Boolean = true,
+    val alertSoundUri: String? = null,
+    val alertSoundTitle: String = "เสียงเริ่มต้นของระบบ"
 )
