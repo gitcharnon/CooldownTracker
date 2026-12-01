@@ -25,7 +25,7 @@ android {
         minSdk = 33
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -34,7 +34,6 @@ android {
         release {
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }
@@ -46,6 +45,10 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+base {
+    archivesName.set("CooldownTracker-v${android.defaultConfig.versionName}")
 }
 
 sqldelight {
@@ -79,7 +82,7 @@ dependencies {
     implementation(platform(libs.koin.bom))
     implementation(libs.bundles.koin)
 
-    // DataStore & Napier
+    // DataStore & Timber
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.timber)
 
