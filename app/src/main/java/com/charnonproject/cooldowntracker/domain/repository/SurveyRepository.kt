@@ -20,10 +20,25 @@ data class SurveyAlarmTarget(
     val scheduledEpoch: Long
 )
 
+data class SurveyArchiveModel(
+    val id: Long = 0L,
+    val fileName: String,
+    val filePath: String,
+    val siteCode: String,
+    val siteName: String,
+    val workerName: String,
+    val dayNumber: Int,
+    val startEpoch: Long,
+    val endEpoch: Long,
+    val fileSizeBytes: Long,
+    val createdAtEpoch: Long
+)
+
 interface SurveyRepository {
     fun observeActiveSession(): Flow<SurveySessionModel?>
     fun observeRecordsForSession(sessionId: Long): Flow<List<SurveyRecordModel>>
     fun observeEventsForSession(sessionId: Long): Flow<List<SurveyEventLogModel>>
+    fun observeArchives(): Flow<List<SurveyArchiveModel>>
 
     suspend fun startNewSession(
         session: SurveySessionModel,
@@ -70,4 +85,9 @@ interface SurveyRepository {
 
     suspend fun getNextPendingAlarmTarget(): SurveyAlarmTarget?
     suspend fun endActiveSession(): QueryResult<Long>
+
+    suspend fun saveArchiveRecord(archive: SurveyArchiveModel, maxKeepCount: Int = 30): List<String>
+    suspend fun deleteArchive(archiveId: Long): String?
+    suspend fun clearAllArchives(): List<String>
+    suspend fun pruneOldInactiveSessions(keepLastCount: Int = 15)
 }

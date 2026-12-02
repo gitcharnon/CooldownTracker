@@ -31,6 +31,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -43,6 +45,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
@@ -67,6 +70,7 @@ import com.charnonproject.cooldowntracker.domain.model.AppThemeMode
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -77,10 +81,10 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    // เช็กสิทธิ์ระบบใหม่ทุกครั้งที่กลับเข้ามาหน้านี้ (ON_RESUME)
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasExactAlarmPermission by remember { mutableStateOf(checkExactAlarmPermission(context)) }
     var isIgnoringBattery by remember { mutableStateOf(checkBatteryOptimization(context)) }
+    var showClearArchivesConfirm by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasOverlayPermission = Settings.canDrawOverlays(context)
@@ -452,29 +456,65 @@ fun SettingsScreen(
             // หมวด 4: จัดการข้อมูล
             SettingsSectionTitle("จัดการข้อมูล")
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "ล้างรายการที่เสร็จสิ้นแล้ว",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "มีรายการสถานะเสร็จสิ้น ${state.completedCount} รายการ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FilledTonalButton(
-                        enabled = state.completedCount > 0,
-                        onClick = { viewModel.onIntent(SettingsContract.Intent.ClearCompletedTimers) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("ล้างทั้งหมด")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "ล้างรายการที่เสร็จสิ้นแล้ว",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "มีรายการสถานะเสร็จสิ้น ${state.completedCount} รายการ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            enabled = state.completedCount > 0,
+                            onClick = { viewModel.onIntent(SettingsContract.Intent.ClearCompletedTimers) }
+                        ) {
+                            Text("ล้างทั้งหมด")
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "ล้างคลังใบรายงานเก่า (Field Survey)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (state.archiveCount > 0) {
+                                    "เก็บไว้ ${state.archiveCount} ไฟล์ (${formatArchiveBytes(state.archiveTotalBytes)})"
+                                } else {
+                                    "ยังไม่มีไฟล์รายงานในคลัง"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            enabled = state.archiveCount > 0,
+                            onClick = { showClearArchivesConfirm = true },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Text("ล้างคลังไฟล์")
+                        }
                     }
                 }
             }
@@ -491,7 +531,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "พัฒนาโดย CharnonProject", // ปรับเป็นชื่อหรือนามปากกาที่ต้องการได้ครับ
+                        text = "พัฒนาโดย CharnonProject",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -506,6 +546,45 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
+
+    if (showClearArchivesConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearArchivesConfirm = false },
+            title = { Text("ยืนยันล้างคลังใบรายงาน?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "ไฟล์รายงานที่จบงานแล้วทั้งหมด ${state.archiveCount} ไฟล์ " +
+                            "(${formatArchiveBytes(state.archiveTotalBytes)}) จะถูกลบออกจากเครื่องถาวร"
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearArchivesConfirm = false }) {
+                    Text("ยกเลิก")
+                }
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        showClearArchivesConfirm = false
+                        viewModel.onIntent(SettingsContract.Intent.ClearSurveyArchives)
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("ลบทั้งหมด", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+}
+
+private fun formatArchiveBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
 }
 
 @Composable

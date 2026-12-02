@@ -102,7 +102,7 @@ val appModule = module {
         )
     }
     viewModel { EditTimerViewModel(repository = get()) }
-    viewModel { SettingsViewModel(settingsPreferences = get(), repository = get()) }
+    viewModel { SettingsViewModel(settingsPreferences = get(), repository = get(), surveyRepository = get(), excelExporter = get()) }
     viewModel {
         SurveyDashboardViewModel(
             repository = get(),

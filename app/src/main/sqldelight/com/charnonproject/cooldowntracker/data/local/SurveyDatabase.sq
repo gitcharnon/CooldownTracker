@@ -58,10 +58,26 @@ CREATE TABLE SurveyEventLog (
     FOREIGN KEY (sessionId) REFERENCES SurveySession(id) ON DELETE CASCADE
 );
 
+-- 4. ตารางเก็บประวัติใบรายงานที่จบงานแล้ว (สำหรับเปิดดู/แชร์ซ้ำจากคลัง)
+CREATE TABLE SurveyArchive (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fileName TEXT NOT NULL,
+    filePath TEXT NOT NULL,
+    siteCode TEXT NOT NULL,
+    siteName TEXT NOT NULL,
+    workerName TEXT NOT NULL,
+    dayNumber INTEGER NOT NULL,
+    startEpoch INTEGER NOT NULL,
+    endEpoch INTEGER NOT NULL,
+    fileSizeBytes INTEGER NOT NULL,
+    createdAtEpoch INTEGER NOT NULL
+);
+
 CREATE INDEX idx_survey_record_session ON SurveyRecord(sessionId);
 CREATE INDEX idx_survey_record_slot ON SurveyRecord(slotIndex);
 CREATE INDEX idx_survey_record_sync ON SurveyRecord(syncStatus);
 CREATE INDEX idx_survey_event_session ON SurveyEventLog(sessionId);
+CREATE INDEX idx_survey_archive_created ON SurveyArchive(createdAtEpoch DESC);
 
 -- ==============================================================================
 -- Queries: SurveySession
@@ -93,6 +109,25 @@ updateSessionSiteAndTemplate:
 UPDATE SurveySession
 SET siteCode = ?, siteName = ?, templateFileUri = ?, templateFileName = ?
 WHERE id = ?;
+
+deleteInactiveSessionsOverflow:
+DELETE FROM SurveySession
+WHERE isActive = 0
+  AND id NOT IN (
+      SELECT id FROM SurveySession
+      WHERE isActive = 0
+      ORDER BY id DESC
+      LIMIT ?
+  );
+
+deleteAllInactiveSessions:
+DELETE FROM SurveySession WHERE isActive = 0;
+
+deleteOrphanRecords:
+DELETE FROM SurveyRecord WHERE sessionId NOT IN (SELECT id FROM SurveySession);
+
+deleteOrphanEvents:
+DELETE FROM SurveyEventLog WHERE sessionId NOT IN (SELECT id FROM SurveySession);
 
 -- ==============================================================================
 -- Queries: SurveyRecord
@@ -168,3 +203,28 @@ stopEventLog:
 UPDATE SurveyEventLog
 SET endEpoch = ?, syncStatus = 'PENDING'
 WHERE id = ?;
+
+-- ==============================================================================
+-- Queries: SurveyArchive
+-- ==============================================================================
+
+selectAllArchives:
+SELECT * FROM SurveyArchive ORDER BY createdAtEpoch DESC, id DESC;
+
+selectArchiveById:
+SELECT * FROM SurveyArchive WHERE id = ?;
+
+selectOverflowArchives:
+SELECT * FROM SurveyArchive ORDER BY createdAtEpoch DESC, id DESC LIMIT -1 OFFSET ?;
+
+insertArchive:
+INSERT INTO SurveyArchive(
+    fileName, filePath, siteCode, siteName, workerName,
+    dayNumber, startEpoch, endEpoch, fileSizeBytes, createdAtEpoch
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteArchiveById:
+DELETE FROM SurveyArchive WHERE id = ?;
+
+deleteAllArchives:
+DELETE FROM SurveyArchive;

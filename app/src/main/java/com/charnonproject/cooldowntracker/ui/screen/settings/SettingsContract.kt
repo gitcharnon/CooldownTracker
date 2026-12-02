@@ -13,7 +13,9 @@ interface SettingsContract {
 
     data class State(
         val settings: AppSettings = AppSettings(),
-        val completedCount: Int = 0
+        val completedCount: Int = 0,
+        val archiveCount: Int = 0,
+        val archiveTotalBytes: Long = 0L
     )
 
     sealed interface Intent {
@@ -24,6 +26,7 @@ interface SettingsContract {
         data class ToggleSound(val enabled: Boolean) : Intent
         data class ToggleVibration(val enabled: Boolean) : Intent
         data object ClearCompletedTimers : Intent
+        data object ClearSurveyArchives : Intent
         data class ChangeThemeMode(val mode: AppThemeMode) : Intent
         data class ChangeAlertSound(val uri: String?, val title: String) : Intent
     }
