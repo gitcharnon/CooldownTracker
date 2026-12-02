@@ -44,6 +44,7 @@ object SurveyDashboardContract {
             val durationHours: Int,
             val minuteOffset: Int,
             val lateRemark: String?,
+            val lateMinutes: Int = 0,
             val templateFileUri: String?,
             val templateFileName: String?,
             val existingCellMap: Map<String, String> = emptyMap()

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
@@ -47,9 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.charnonproject.cooldowntracker.data.excel.ParsedSurveyFileInfo
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
-import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.domain.model.ShiftPreset
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.ui.components.DigitalWheelTimePickerDialog
@@ -108,9 +109,11 @@ fun SurveySetupWizard(
     var startHour by remember { mutableIntStateOf(6) }
     var startMinute by remember { mutableIntStateOf(30) }
     var durationHours by remember { mutableIntStateOf(8) }
+    var lateMinutes by remember { mutableIntStateOf(0) }
     val minuteOffset = if (startMinute == 0) 0 else 30
     var lateRemark by remember { mutableStateOf("") }
     var showTimeWheel by remember { mutableStateOf(false) }
+    var showConfirmStartDialog by remember { mutableStateOf(false) }
 
     // ช่องว่างที่ระบบแนะนำตามวันที่ที่เลือก (จาก ชม. ล่าสุดในไฟล์)
     val suggestedRole: SurveyRole? = remember(parsedInfo, dayNumber) {
@@ -163,6 +166,7 @@ fun SurveySetupWizard(
                     defaultRole = if (suggested in selectableRoles) suggested else SurveyRole.ROLE_12H
                     selectedPreset = null
                     isCustomTimeSelected = false
+                    lateMinutes = 0
                     currentStep = SetupStep.CONFIGURE
                 }.onFailure {
                     // ชั้นที่ 2: ถ้าแกะโครงสร้าง .xlsx (sheet1.xml) ไม่ได้ -> ห้ามปล่อยผ่าน เด้งกลับหน้าเดิม
@@ -197,6 +201,7 @@ fun SurveySetupWizard(
                     dayNumber = null
                     selectedPreset = null
                     isCustomTimeSelected = false
+                    lateMinutes = 0
                     currentStep = SetupStep.CONFIGURE
                 }
             )
@@ -232,6 +237,7 @@ fun SurveySetupWizard(
                             defaultRole = SurveyRole.ROLE_12H
                             selectedPreset = null
                             isCustomTimeSelected = false
+                            lateMinutes = 0
                             currentStep = SetupStep.CONFIGURE
                         }.onFailure { err ->
                             Toast.makeText(
@@ -255,9 +261,24 @@ fun SurveySetupWizard(
 
         SetupStep.CONFIGURE -> {
             val hasSelectedShift = selectedPreset != null || isCustomTimeSelected
+            val maxLateMinutes = ((durationHours - 1) * 60).coerceAtLeast(0)
+            val safeLateMinutes = lateMinutes.coerceIn(0, maxLateMinutes)
+
+            val totalActualStartMinutes = (startHour * 60) + startMinute + safeLateMinutes
+            val actualStartHour = (totalActualStartMinutes / 60) % 24
+            val actualStartMinute = totalActualStartMinutes % 60
             val endHour = (startHour + durationHours) % 24
-            val startStr = String.format(Locale.US, "%02d:%02d", startHour, startMinute)
+
+            val startStr = String.format(Locale.US, "%02d:%02d", actualStartHour, actualStartMinute)
             val endStr = String.format(Locale.US, "%02d:%02d", endHour, startMinute)
+            val excelTimeRangeStr = String.format(
+                Locale.US,
+                "%02d.%02d-%02d.%02d",
+                actualStartHour,
+                actualStartMinute,
+                endHour,
+                startMinute
+            )
 
             val trimmedWorkerQuery = workerName.trim()
             val autocompleteSuggestions = remember(workerProfileHistory, trimmedWorkerQuery) {
@@ -595,6 +616,7 @@ fun SurveySetupWizard(
                                                     startHour = preset.startHour
                                                     startMinute = preset.startMinute
                                                     durationHours = preset.durationHours
+                                                    lateMinutes = 0
                                                 }
                                             },
                                             shape = RoundedCornerShape(8.dp),
@@ -648,6 +670,21 @@ fun SurveySetupWizard(
                                     }
                                 }
                             }
+                        }
+
+                        // Stepper มาสาย (ทีละ 30 นาที) — แสดงเมื่อเลือกผลัดแล้ว
+                        if (hasSelectedShift) {
+                            LateArrivalStepper(
+                                lateMinutes = safeLateMinutes,
+                                maxLateMinutes = maxLateMinutes,
+                                excelTimePreview = excelTimeRangeStr,
+                                onDecrease = {
+                                    lateMinutes = (safeLateMinutes - 30).coerceAtLeast(0)
+                                },
+                                onIncrease = {
+                                    lateMinutes = (safeLateMinutes + 30).coerceAtMost(maxLateMinutes)
+                                }
+                            )
                         }
 
                         // การ์ดเวลาดิจิทัล
@@ -723,7 +760,7 @@ fun SurveySetupWizard(
                             }
                         }
 
-                        // ป้ายแสดงจำนวนชั่วโมงและนาทีลงยอด (อ่านอย่างเดียว ผูกตามเวลาเริ่มผลัดอัตโนมัติ)
+                        // ป้ายแสดงจำนวนชั่วโมงและนาทีลงยอด
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -795,8 +832,7 @@ fun SurveySetupWizard(
 
                     Button(
                         onClick = {
-                            val selectedDay = dayNumber
-                            if (selectedDay == null) {
+                            if (dayNumber == null) {
                                 Toast.makeText(context, "กรุณาเลือกวันที่ปฏิบัติงาน", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
@@ -804,25 +840,7 @@ fun SurveySetupWizard(
                                 Toast.makeText(context, "กรุณาเลือกผลัดเวลาทำงาน", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            val info = parsedInfo
-                            onStartShift(
-                                SurveyDashboardContract.Intent.StartSession(
-                                    siteCode = info?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
-                                    siteName = info?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
-                                    workerName = workerName,
-                                    deviceCode = deviceCode,
-                                    dayNumber = selectedDay,
-                                    defaultRole = defaultRole,
-                                    startHour = startHour,
-                                    startMinute = startMinute,
-                                    durationHours = durationHours,
-                                    minuteOffset = minuteOffset,
-                                    lateRemark = lateRemark,
-                                    templateFileUri = info?.fileUri,
-                                    templateFileName = info?.fileName,
-                                    existingCellMap = info?.existingCellMap.orEmpty()
-                                )
-                            )
+                            showConfirmStartDialog = true
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
                         shape = RoundedCornerShape(14.dp),
@@ -837,6 +855,57 @@ fun SurveySetupWizard(
                 }
 
                 Spacer(Modifier.height(16.dp))
+            }
+
+            // ไดอะล็อกสรุปข้อมูลก่อนยืนยันเริ่มงาน (ใช้ร่วมกันทุกช่องทาง)
+            if (showConfirmStartDialog && dayNumber != null) {
+                val selectedDay = dayNumber!!
+                val info = parsedInfo
+                val shiftLabel = selectedPreset?.label?.substringBefore("(")?.trim() ?: "กำหนดเอง"
+                val dayDateStr = if (selectedDay == 1) info?.day1Date else info?.day2Date
+                val dayDisplay = dayDateStr?.takeIf { it != "-" }?.let { "วันที่ $selectedDay ($it)" }
+                    ?: "วันที่ $selectedDay"
+
+                ConfirmStartShiftDialog(
+                    fileName = info?.fileName,
+                    workerName = workerName,
+                    deviceCode = deviceCode,
+                    shiftSummary = "$shiftLabel เริ่ม $excelTimeRangeStr",
+                    lateMinutes = safeLateMinutes,
+                    dayDisplay = dayDisplay,
+                    onBack = { showConfirmStartDialog = false },
+                    onConfirm = {
+                        showConfirmStartDialog = false
+                        val autoLateNote = if (safeLateMinutes > 0) {
+                            "สาย ${formatLateDuration(safeLateMinutes)}"
+                        } else {
+                            ""
+                        }
+                        val combinedRemark = listOf(autoLateNote, lateRemark.trim())
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · ")
+
+                        onStartShift(
+                            SurveyDashboardContract.Intent.StartSession(
+                                siteCode = info?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
+                                siteName = info?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
+                                workerName = workerName,
+                                deviceCode = deviceCode,
+                                dayNumber = selectedDay,
+                                defaultRole = defaultRole,
+                                startHour = startHour,
+                                startMinute = startMinute,
+                                durationHours = durationHours,
+                                minuteOffset = minuteOffset,
+                                lateRemark = combinedRemark,
+                                lateMinutes = safeLateMinutes,
+                                templateFileUri = info?.fileUri,
+                                templateFileName = info?.fileName,
+                                existingCellMap = info?.existingCellMap.orEmpty()
+                            )
+                        )
+                    }
+                )
             }
         }
     }
@@ -854,9 +923,209 @@ fun SurveySetupWizard(
                 startHour = h
                 startMinute = m
                 durationHours = dur
+                lateMinutes = 0
                 showTimeWheel = false
             }
         )
+    }
+}
+
+@Composable
+private fun LateArrivalStepper(
+    lateMinutes: Int,
+    maxLateMinutes: Int,
+    excelTimePreview: String,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit
+) {
+    val isLate = lateMinutes > 0
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isLate) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isLate) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "เข้างานสาย (เพิ่มทีละ 30 นาที)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isLate) {
+                            "สาย ${formatLateDuration(lateMinutes)} · ลงไฟล์ $excelTimePreview"
+                        } else {
+                            "ตรงเวลา · ลงไฟล์ $excelTimePreview"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isLate) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isLate) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onDecrease,
+                        enabled = lateMinutes > 0,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Remove,
+                            contentDescription = "ลดเวลามาสาย",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isLate) formatLateDuration(lateMinutes) else "0 นาที",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(min = 64.dp)
+                    )
+                    FilledTonalIconButton(
+                        onClick = onIncrease,
+                        enabled = lateMinutes + 30 <= maxLateMinutes,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "เพิ่มเวลามาสาย",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmStartShiftDialog(
+    fileName: String?,
+    workerName: String,
+    deviceCode: String,
+    shiftSummary: String,
+    lateMinutes: Int,
+    dayDisplay: String,
+    onBack: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onBack,
+        title = {
+            Text(
+                text = "ตรวจสอบข้อมูลก่อนเริ่มผลัด",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConfirmDetailRow(
+                    label = "ไฟล์รายงาน",
+                    value = fileName ?: "ยังไม่เชื่อมไฟล์",
+                    valueColor = if (fileName != null) CyberColors.Teal else MaterialTheme.colorScheme.error
+                )
+                ConfirmDetailRow(
+                    label = "ผู้ปฏิบัติงาน",
+                    value = workerName.trim().ifEmpty { "-" }
+                )
+                ConfirmDetailRow(
+                    label = "เลขเครื่อง",
+                    value = deviceCode.trim().ifEmpty { "-" }
+                )
+                ConfirmDetailRow(
+                    label = "เข้าผลัด",
+                    value = shiftSummary
+                )
+                if (lateMinutes > 0) {
+                    ConfirmDetailRow(
+                        label = "มาสาย",
+                        value = "สาย ${formatLateDuration(lateMinutes)}",
+                        valueColor = MaterialTheme.colorScheme.error
+                    )
+                }
+                ConfirmDetailRow(
+                    label = "วันที่",
+                    value = dayDisplay
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onBack) {
+                Text("ย้อนกลับ")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal)
+            ) {
+                Text("ยืนยัน", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ConfirmDetailRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(84.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+private fun formatLateDuration(minutes: Int): String {
+    if (minutes <= 0) return "0 นาที"
+    val hrs = minutes / 60
+    val mins = minutes % 60
+    return when {
+        hrs == 0 -> "$mins นาที"
+        mins == 0 -> "$hrs ชม."
+        else -> "$hrs ชม. $mins นาที"
     }
 }
 

@@ -240,7 +240,8 @@ class SurveyDashboardViewModel(
                 startMinute = intent.startMinute,
                 durationHours = intent.durationHours,
                 minuteOffset = intent.minuteOffset,
-                lateRemark = intent.lateRemark?.trim()?.ifBlank { null }
+                lateRemark = intent.lateRemark?.trim()?.ifBlank { null },
+                lateMinutes = intent.lateMinutes
             )
 
             val cellMap = intent.existingCellMap
@@ -261,6 +262,13 @@ class SurveyDashboardViewModel(
                     val v3 = cellMap[cells.vehicleCol3Cell]?.toDoubleOrNull()?.toInt()
                     val existingRemark =
                         cellMap[cells.remarkCell]?.trim()?.takeIf { it.isNotEmpty() }
+                    val newRemark = rec.remark?.trim()?.takeIf { it.isNotEmpty() }
+                    val mergedRemark = when {
+                        newRemark == null -> existingRemark
+                        existingRemark == null -> newRemark
+                        existingRemark.contains(newRemark, ignoreCase = true) -> existingRemark
+                        else -> "$existingRemark · $newRemark"
+                    }
 
                     val myColHasData = when (intent.defaultRole.columnIndex) {
                         1 -> p1 != null || v1 != null
@@ -275,7 +283,7 @@ class SurveyDashboardViewModel(
                         vehicleCol1 = v1,
                         vehicleCol2 = v2,
                         vehicleCol3 = v3,
-                        remark = existingRemark ?: rec.remark,
+                        remark = mergedRemark,
                         isRecorded = myColHasData
                     )
                 }

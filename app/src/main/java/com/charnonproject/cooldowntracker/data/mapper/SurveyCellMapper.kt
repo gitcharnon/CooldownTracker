@@ -209,37 +209,40 @@ object SurveyCellMapper {
         return (dayBase + inDaySlot).coerceIn(0, 47)
     }
 
-    /** สร้างคิวรอบปลุกและบันทึกยอดสำหรับผลัดที่เลือก (รองรับข้ามผลัด/ข้ามวันอัตโนมัติ) */
+    /** สร้างคิวรอบปลุกและบันทึกยอดสำหรับผลัดที่เลือก (รองรับมาสายและข้ามวันอัตโนมัติ) */
     fun generateShiftRecords(
         dayNumber: Int,
         startHour: Int,
         startMinute: Int,
         durationHours: Int,
         minuteOffset: Int,
-        lateRemark: String? = null
+        lateRemark: String? = null,
+        lateMinutes: Int = 0
     ): Pair<Pair<Long, Long>, List<SurveyRecordModel>> {
-        val startCal = Calendar.getInstance().apply {
+        val shiftStartCal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, startHour)
             set(Calendar.MINUTE, startMinute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val startEpoch = startCal.timeInMillis
+        val shiftStartEpoch = shiftStartCal.timeInMillis
+        val safeLateMinutes = lateMinutes.coerceAtLeast(0)
+        val actualStartEpoch = shiftStartEpoch + (safeLateMinutes * 60_000L)
 
-        val firstLogCal = (startCal.clone() as Calendar).apply {
+        val firstLogCal = (shiftStartCal.clone() as Calendar).apply {
             add(Calendar.HOUR_OF_DAY, 1)
             set(Calendar.MINUTE, minuteOffset)
         }
 
         val firstSlot = resolveFirstCheckpointSlot(dayNumber, startHour, startMinute, minuteOffset)
-        val records = mutableListOf<SurveyRecordModel>()
+        val candidateRecords = mutableListOf<SurveyRecordModel>()
 
         for (i in 0 until durationHours.coerceIn(1, 24)) {
             val slot = (firstSlot + i).coerceAtMost(47)
             val (recDay, shift, hourIdx) = decodeSlot(slot)
             val scheduledTime = firstLogCal.timeInMillis + (i * 3_600_000L)
 
-            records.add(
+            candidateRecords.add(
                 SurveyRecordModel(
                     slotIndex = slot,
                     dayNumber = recDay,
@@ -247,14 +250,23 @@ object SurveyCellMapper {
                     hourIndex = hourIdx,
                     isExtraHalfHour = false,
                     scheduledEpoch = scheduledTime,
-                    remark = if (i == 0) lateRemark else null
+                    remark = null
                 )
             )
         }
 
-        val endEpoch =
-            records.lastOrNull()?.scheduledEpoch ?: (startEpoch + durationHours * 3_600_000L)
-        return (startEpoch to endEpoch) to records
+        val endEpoch = candidateRecords.lastOrNull()?.scheduledEpoch
+            ?: (shiftStartEpoch + durationHours * 3_600_000L)
+
+        // กรองเฉพาะรอบปลุกที่ยังมาไม่ถึงเทียบกับเวลาเข้างานจริง แล้วแปะหมายเหตุที่รอบแรก
+        val activeRecords = candidateRecords
+            .filter { it.scheduledEpoch > actualStartEpoch }
+            .ifEmpty { candidateRecords.takeLast(1) }
+            .mapIndexed { idx, rec ->
+                if (idx == 0) rec.copy(remark = lateRemark) else rec
+            }
+
+        return (actualStartEpoch to endEpoch) to activeRecords
     }
 
     /**
