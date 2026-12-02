@@ -10,6 +10,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.repository.SurveyArchiveModel
 
 object SurveyDashboardContract {
 
@@ -19,6 +20,7 @@ object SurveyDashboardContract {
         val activeSession: SurveySessionModel? = null,
         val records: List<SurveyRecordModel> = emptyList(),
         val events: List<SurveyEventLogModel> = emptyList(),
+        val archives: List<SurveyArchiveModel> = emptyList(),
         val isSidebarEnabled: Boolean = false
     ) {
         val nextPendingRecord: SurveyRecordModel?
@@ -71,6 +73,10 @@ object SurveyDashboardContract {
         data object EndSession : Intent
         data object ExportAndEndSession : Intent
         data class ToggleSidebar(val enabled: Boolean) : Intent
+
+        data class OpenArchiveFile(val archive: SurveyArchiveModel) : Intent
+        data class ShareArchiveFile(val archive: SurveyArchiveModel) : Intent
+        data class DeleteArchiveFile(val archive: SurveyArchiveModel) : Intent
     }
 
     sealed interface Effect {

@@ -8,6 +8,7 @@ package com.charnonproject.cooldowntracker.data.repository
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
+import com.charnonproject.cooldowntracker.data.local.SurveyArchive
 import com.charnonproject.cooldowntracker.data.local.SurveyDatabaseQueries
 import com.charnonproject.cooldowntracker.data.local.SurveyEventLog
 import com.charnonproject.cooldowntracker.data.local.SurveyRecord
@@ -21,6 +22,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
 import com.charnonproject.cooldowntracker.domain.model.SurveySyncStatus
 import com.charnonproject.cooldowntracker.domain.repository.SurveyAlarmTarget
+import com.charnonproject.cooldowntracker.domain.repository.SurveyArchiveModel
 import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +54,12 @@ class SurveyRepositoryImpl(
 
     override fun observeEventsForSession(sessionId: Long): Flow<List<SurveyEventLogModel>> =
         queries.selectEventsBySession(sessionId)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+            .map { list -> list.map { it.toModel() } }
+
+    override fun observeArchives(): Flow<List<SurveyArchiveModel>> =
+        queries.selectAllArchives()
             .asFlow()
             .mapToList(Dispatchers.IO)
             .map { list -> list.map { it.toModel() } }
@@ -119,6 +127,11 @@ class SurveyRepositoryImpl(
                     syncStatus = ev.syncStatus.name
                 )
             }
+
+            // กวาดล้างผลัดเก่าอัตโนมัติ เก็บไว้ไม่เกิน 15 ผลัดล่าสุด
+            queries.deleteInactiveSessionsOverflow(15L)
+            queries.deleteOrphanRecords()
+            queries.deleteOrphanEvents()
         }
         newSessionId
     }
@@ -173,7 +186,6 @@ class SurveyRepositoryImpl(
                         hourIndex = rec.hourIndex.toInt()
                     )
 
-                    // ยึดค่าที่เราลงไปแล้วในแอปเป็นหลัก (rec.xxx ?: ค่าจากไฟล์)
                     val p1 =
                         rec.peopleCol1 ?: existingCellMap[cells.peopleCol1Cell]?.toDoubleOrNull()
                             ?.toLong()
@@ -303,14 +315,11 @@ class SurveyRepositoryImpl(
             val last = existingRecords.lastOrNull() ?: return@withContext
             val fmt = SimpleDateFormat("HH:mm", Locale.US)
 
-            // กด +30 นาที ซ้ำตอนที่แถวสุดท้ายยังเป็นครึ่งชั่วโมง -> อัปเกรดแถวเดิมให้ครบ 1 ชม. ก่อน
             if (isHalfHour && last.isExtraHalfHour == 1L) {
                 val nextScheduledEpoch = last.scheduledEpoch + 30 * 60_000L
                 val hourStartEpoch = last.scheduledEpoch - 30 * 60_000L
                 val autoRemark = "ต่อเวลาครบ 1 ชม. (${fmt.format(Date(hourStartEpoch))}-${
-                    fmt.format(
-                        Date(nextScheduledEpoch)
-                    )
+                    fmt.format(Date(nextScheduledEpoch))
                 })"
 
                 queries.transaction {
@@ -324,7 +333,6 @@ class SurveyRepositoryImpl(
                 return@withContext
             }
 
-            // แถวสุดท้ายครบเต็มชั่วโมงแล้ว -> ขึ้นชั่วโมงถัดไป (แถวใหม่)
             val nextSlot = (last.slotIndex.toInt() + 1).coerceAtMost(47)
             val (dayNum, shift, hourIdx) = SurveyCellMapper.decodeSlot(nextSlot)
 
@@ -332,11 +340,7 @@ class SurveyRepositoryImpl(
             val nextScheduledEpoch = last.scheduledEpoch + addedMillis
             val autoRemark = if (isHalfHour) {
                 "ต่อเวลา 30 นาที (${fmt.format(Date(last.scheduledEpoch))}-${
-                    fmt.format(
-                        Date(
-                            nextScheduledEpoch
-                        )
-                    )
+                    fmt.format(Date(nextScheduledEpoch))
                 })"
             } else {
                 "ต่อเวลา +1 ชม."
@@ -413,7 +417,65 @@ class SurveyRepositoryImpl(
         }
 
     // ──────────────────────────────────────────────────────────────────────────
-    // 5. Alarm Lookup & Entity Mappers
+    // 5. Report Archive & Pruning
+    // ──────────────────────────────────────────────────────────────────────────
+
+    override suspend fun saveArchiveRecord(
+        archive: SurveyArchiveModel,
+        maxKeepCount: Int
+    ): List<String> = withContext(Dispatchers.IO) {
+        val prunedPaths = mutableListOf<String>()
+        queries.transaction {
+            queries.insertArchive(
+                fileName = archive.fileName,
+                filePath = archive.filePath,
+                siteCode = archive.siteCode,
+                siteName = archive.siteName,
+                workerName = archive.workerName,
+                dayNumber = archive.dayNumber.toLong(),
+                startEpoch = archive.startEpoch,
+                endEpoch = archive.endEpoch,
+                fileSizeBytes = archive.fileSizeBytes,
+                createdAtEpoch = archive.createdAtEpoch
+            )
+            val overflow = queries.selectOverflowArchives(maxKeepCount.toLong()).executeAsList()
+            overflow.forEach { old ->
+                prunedPaths.add(old.filePath)
+                queries.deleteArchiveById(old.id)
+            }
+        }
+        prunedPaths
+    }
+
+    override suspend fun deleteArchive(archiveId: Long): String? = withContext(Dispatchers.IO) {
+        val target =
+            queries.selectArchiveById(archiveId).executeAsOneOrNull() ?: return@withContext null
+        queries.deleteArchiveById(archiveId)
+        target.filePath
+    }
+
+    override suspend fun clearAllArchives(): List<String> = withContext(Dispatchers.IO) {
+        val allPaths = queries.selectAllArchives().executeAsList().map { it.filePath }
+        queries.transaction {
+            queries.deleteAllArchives()
+            queries.deleteAllInactiveSessions()
+            queries.deleteOrphanRecords()
+            queries.deleteOrphanEvents()
+        }
+        allPaths
+    }
+
+    override suspend fun pruneOldInactiveSessions(keepLastCount: Int) =
+        withContext(Dispatchers.IO) {
+            queries.transaction {
+                queries.deleteInactiveSessionsOverflow(keepLastCount.toLong())
+                queries.deleteOrphanRecords()
+                queries.deleteOrphanEvents()
+            }
+        }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 6. Alarm Lookup & Entity Mappers
     // ──────────────────────────────────────────────────────────────────────────
 
     override suspend fun getNextPendingAlarmTarget(): SurveyAlarmTarget? =
@@ -488,5 +550,19 @@ class SurveyRepositoryImpl(
         syncStatus = runCatching { SurveySyncStatus.valueOf(syncStatus) }.getOrDefault(
             SurveySyncStatus.PENDING
         )
+    )
+
+    private fun SurveyArchive.toModel() = SurveyArchiveModel(
+        id = id,
+        fileName = fileName,
+        filePath = filePath,
+        siteCode = siteCode,
+        siteName = siteName,
+        workerName = workerName,
+        dayNumber = dayNumber.toInt(),
+        startEpoch = startEpoch,
+        endEpoch = endEpoch,
+        fileSizeBytes = fileSizeBytes,
+        createdAtEpoch = createdAtEpoch
     )
 }

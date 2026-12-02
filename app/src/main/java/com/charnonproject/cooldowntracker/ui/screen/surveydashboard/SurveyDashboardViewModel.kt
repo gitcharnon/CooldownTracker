@@ -54,14 +54,16 @@ class SurveyDashboardViewModel(
     val state: StateFlow<SurveyDashboardContract.State> = combine(
         sessionWithDetails,
         settingsPreferences.isSidebarEnabled,
-        isExporting
-    ) { (session, records, events), sidebarEnabled, exporting ->
+        isExporting,
+        repository.observeArchives()
+    ) { (session, records, events), sidebarEnabled, exporting, archives ->
         SurveyDashboardContract.State(
             isLoading = false,
             isExporting = exporting,
             activeSession = session,
             records = records,
             events = events,
+            archives = archives,
             isSidebarEnabled = sidebarEnabled
         )
     }.stateIn(
@@ -156,13 +158,7 @@ class SurveyDashboardViewModel(
                 }
             }
 
-            SurveyDashboardContract.Intent.EndSession -> {
-                viewModelScope.launch {
-                    repository.endActiveSession()
-                    alarmScheduler.cancelSurveyAlarm()
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("จบงานเรียบร้อย"))
-                }
-            }
+            SurveyDashboardContract.Intent.EndSession -> endSessionAndArchive()
 
             SurveyDashboardContract.Intent.ExportAndEndSession -> exportAndEndSession()
             is SurveyDashboardContract.Intent.ToggleSidebar -> {
@@ -175,6 +171,66 @@ class SurveyDashboardViewModel(
                     }
                 }
             }
+
+            is SurveyDashboardContract.Intent.OpenArchiveFile -> {
+                viewModelScope.launch {
+                    val uri = excelExporter.getShareableArchiveUri(intent.archive.filePath)
+                    if (uri != null) {
+                        _effect.send(SurveyDashboardContract.Effect.OpenExcelUri(uri.toString()))
+                    } else {
+                        _effect.send(SurveyDashboardContract.Effect.ShowToast("ไม่พบไฟล์ในเครื่องแล้ว"))
+                    }
+                }
+            }
+
+            is SurveyDashboardContract.Intent.ShareArchiveFile -> {
+                viewModelScope.launch {
+                    val uri = excelExporter.getShareableArchiveUri(intent.archive.filePath)
+                    if (uri != null) {
+                        _effect.send(SurveyDashboardContract.Effect.ShareExcelUri(uri.toString()))
+                    } else {
+                        _effect.send(SurveyDashboardContract.Effect.ShowToast("ไม่พบไฟล์ในเครื่องแล้ว"))
+                    }
+                }
+            }
+
+            is SurveyDashboardContract.Intent.DeleteArchiveFile -> {
+                viewModelScope.launch {
+                    val path = repository.deleteArchive(intent.archive.id)
+                    if (path != null) {
+                        excelExporter.deleteArchiveFiles(listOf(path))
+                    }
+                    _effect.send(SurveyDashboardContract.Effect.ShowToast("ลบใบรายงานออกจากคลังแล้ว"))
+                }
+            }
+        }
+    }
+
+    private fun endSessionAndArchive() {
+        val current = state.value
+        val session = current.activeSession
+        viewModelScope.launch {
+            var archivedOk = false
+            if (session != null) {
+                excelExporter.saveSessionToArchive(
+                    session = session,
+                    records = current.records,
+                    events = current.events
+                ).onSuccess { archive ->
+                    val prunedPaths = repository.saveArchiveRecord(archive, maxKeepCount = 30)
+                    excelExporter.deleteArchiveFiles(prunedPaths)
+                    archivedOk = true
+                }
+            }
+            repository.endActiveSession()
+            repository.pruneOldInactiveSessions(keepLastCount = 15)
+            alarmScheduler.cancelSurveyAlarm()
+            val msg = if (archivedOk) {
+                "จบงานและสำรองไฟล์เข้าคลังเรียบร้อย"
+            } else {
+                "จบงานเรียบร้อย"
+            }
+            _effect.send(SurveyDashboardContract.Effect.ShowToast(msg))
         }
     }
 

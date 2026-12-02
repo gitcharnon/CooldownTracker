@@ -305,6 +305,44 @@ class SurveyCellMapperTest {
         assertTrue(patches.contains(CellPatch("Q44", 199, true)))
     }
 
+    @Test
+    fun generateShiftRecords_late30Minutes_shiftsStartTimeAndKeepsEndTime() {
+        val (range, records) = SurveyCellMapper.generateShiftRecords(
+            dayNumber = 1,
+            startHour = 18,
+            startMinute = 30,
+            durationHours = 12,
+            minuteOffset = 30,
+            lateRemark = "สาย 30 นาที",
+            lateMinutes = 30
+        )
+
+        val fmt = java.text.SimpleDateFormat("HH.mm", java.util.Locale.US)
+        assertEquals("19.00", fmt.format(java.util.Date(range.first)))
+        assertEquals("06.30", fmt.format(java.util.Date(range.second)))
+        assertEquals(12, records.size)
+        assertEquals("สาย 30 นาที", records.first().remark)
+    }
+
+    @Test
+    fun generateShiftRecords_late90Minutes_skipsPassedCheckpoint() {
+        val (range, records) = SurveyCellMapper.generateShiftRecords(
+            dayNumber = 1,
+            startHour = 18,
+            startMinute = 30,
+            durationHours = 12,
+            minuteOffset = 30,
+            lateRemark = "สาย 1 ชม. 30 นาที",
+            lateMinutes = 90
+        )
+
+        val fmt = java.text.SimpleDateFormat("HH.mm", java.util.Locale.US)
+        assertEquals("20.00", fmt.format(java.util.Date(range.first)))
+        assertEquals("06.30", fmt.format(java.util.Date(range.second)))
+        assertEquals(11, records.size)
+        assertEquals("สาย 1 ชม. 30 นาที", records.first().remark)
+    }
+
     private fun epochAt(hour: Int, minute: Int): Long = Calendar.getInstance().apply {
         set(2026, Calendar.DECEMBER, 1, hour, minute, 0)
         set(Calendar.MILLISECOND, 0)

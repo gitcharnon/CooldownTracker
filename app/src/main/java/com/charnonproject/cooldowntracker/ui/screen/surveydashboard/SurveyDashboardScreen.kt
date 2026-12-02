@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -28,28 +29,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -66,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +92,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.repository.SurveyArchiveModel
 import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
 import com.charnonproject.cooldowntracker.ui.theme.CyberColors
@@ -92,6 +105,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
+import androidx.compose.foundation.lazy.grid.items as gridItems
 
 @Composable
 fun SurveyDashboardScreen(
@@ -109,6 +123,11 @@ fun SurveyDashboardScreen(
     var showEndShiftConfirm by remember { mutableStateOf(false) }
     var pendingConfirmEndUri by remember { mutableStateOf<String?>(null) }
     var showPostShareEndDialog by remember { mutableStateOf(false) }
+    var showArchiveScreen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showArchiveScreen) {
+        showArchiveScreen = false
+    }
 
     val shareForEndLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -151,6 +170,7 @@ fun SurveyDashboardScreen(
                 is SurveyDashboardContract.Effect.ShowToast -> {
                     Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
                 }
+
                 is SurveyDashboardContract.Effect.OpenExcelUri -> {
                     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(
@@ -169,6 +189,7 @@ fun SurveyDashboardScreen(
                         ).show()
                     }
                 }
+
                 is SurveyDashboardContract.Effect.ShareExcelThenConfirmEnd -> {
                     pendingConfirmEndUri = effect.uriString
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -180,6 +201,7 @@ fun SurveyDashboardScreen(
                         Intent.createChooser(shareIntent, "ส่งต่อไฟล์รายงาน (.xlsx)")
                     )
                 }
+
                 is SurveyDashboardContract.Effect.ShareExcelUri -> {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -206,16 +228,24 @@ fun SurveyDashboardScreen(
                 actions = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(end = 6.dp)
                     ) {
-                        Text("Sidebar", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.width(6.dp))
-                        Switch(
+                        FilledTonalIconToggleButton(
                             checked = state.isSidebarEnabled,
                             onCheckedChange = {
                                 viewModel.onIntent(SurveyDashboardContract.Intent.ToggleSidebar(it))
-                            }
-                        )
+                            },
+                            colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                                checkedContainerColor = CyberColors.Teal.copy(alpha = 0.22f),
+                                checkedContentColor = CyberColors.Teal
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ViewSidebar,
+                                contentDescription = if (state.isSidebarEnabled) "ปิด Sidebar" else "เปิด Sidebar"
+                            )
+                        }
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Default.Settings, contentDescription = "ตั้งค่า")
                         }
@@ -225,8 +255,39 @@ fun SurveyDashboardScreen(
         }
     ) { innerPadding ->
         val session = state.activeSession
-        if (session == null && !state.isLoading) {
+        if (showArchiveScreen) {
+            ArchiveReportsView(
+                archives = state.archives,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                onBack = { showArchiveScreen = false },
+                onOpenArchive = {
+                    viewModel.onIntent(
+                        SurveyDashboardContract.Intent.OpenArchiveFile(
+                            it
+                        )
+                    )
+                },
+                onShareArchive = {
+                    viewModel.onIntent(
+                        SurveyDashboardContract.Intent.ShareArchiveFile(
+                            it
+                        )
+                    )
+                },
+                onDeleteArchive = {
+                    viewModel.onIntent(
+                        SurveyDashboardContract.Intent.DeleteArchiveFile(
+                            it
+                        )
+                    )
+                }
+            )
+        } else if (session == null && !state.isLoading) {
             SurveySetupWizard(
+                archiveCount = state.archives.size,
+                onOpenArchive = { showArchiveScreen = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -323,7 +384,7 @@ fun SurveyDashboardScreen(
                         text = if (hasTemplate) {
                             "ต้องการบันทึกยอดทั้งหมดลงไฟล์ .xlsx แล้วส่งต่อให้ผลัดถัดไปเลยไหม?"
                         } else {
-                            "ยังไม่ได้ผูกไฟล์ .xlsx ต้นฉบับ ต้องการจบงานเลยไหม? (ข้อมูลยังคงเก็บอยู่ในเครื่อง)"
+                            "ยังไม่ได้ผูกไฟล์ .xlsx ต้นฉบับ ต้องการจบงานเลยไหม? (ระบบจะสำรองไฟล์เข้าคลังให้อัตโนมัติ)"
                         }
                     )
 
@@ -687,7 +748,11 @@ private fun ActiveShiftView(
                         ) {
                             grouped.forEach { (type, list) ->
                                 Text(
-                                    text = "${type.emoji} ${type.label}: ${SurveyCellMapper.formatEventCellValue(list)}",
+                                    text = "${type.emoji} ${type.label}: ${
+                                        SurveyCellMapper.formatEventCellValue(
+                                            list
+                                        )
+                                    }",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -802,6 +867,227 @@ private fun ActiveShiftView(
             }
         }
     }
+}
+
+@Composable
+private fun ArchiveReportsView(
+    archives: List<SurveyArchiveModel>,
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onOpenArchive: (SurveyArchiveModel) -> Unit,
+    onShareArchive: (SurveyArchiveModel) -> Unit,
+    onDeleteArchive: (SurveyArchiveModel) -> Unit
+) {
+    var pendingDelete by remember { mutableStateOf<SurveyArchiveModel?>(null) }
+    val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.US) }
+    val timeFmt = remember { SimpleDateFormat("HH.mm", Locale.US) }
+
+    Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "คลังใบรายงานเก่า (${archives.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "แตะการ์ดเพื่อเปิดดูในแอปอื่น หรือกดแชร์เข้า LINE ได้ทันที",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (archives.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(56.dp)
+                    )
+                    Text(
+                        text = "ยังไม่มีใบรายงานที่จบงานแล้ว",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "เมื่อกดจบงาน ระบบจะสำรองไฟล์ .xlsx ไว้ที่นี่ให้อัตโนมัติ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                gridItems(archives, key = { it.id }) { item ->
+                    val shiftTime =
+                        "${timeFmt.format(Date(item.startEpoch))}-${timeFmt.format(Date(item.endEpoch))}"
+                    Surface(
+                        onClick = { onOpenArchive(item) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(CyberColors.Teal.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Description,
+                                        contentDescription = null,
+                                        tint = CyberColors.Teal,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = dateFmt.format(Date(item.createdAtEpoch)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Text(
+                                text = item.siteName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Text(
+                                text = "${item.workerName} · วันที่ ${item.dayNumber}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
+                                color = CyberColors.Teal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Text(
+                                text = "$shiftTime · ${formatArchiveFileSize(item.fileSizeBytes)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { onShareArchive(item) },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 6.dp,
+                                        vertical = 0.dp
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "แชร์",
+                                        tint = CyberColors.Teal,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("แชร์", fontSize = 11.sp, color = CyberColors.Teal)
+                                }
+
+                                IconButton(
+                                    onClick = { pendingDelete = item },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "ลบไฟล์",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("ลบใบรายงานนี้?", fontWeight = FontWeight.Bold) },
+            text = { Text("ต้องการลบไฟล์ \"${target.fileName}\" ออกจากคลังใช่ไหม?") },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("ยกเลิก") }
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        pendingDelete = null
+                        onDeleteArchive(target)
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("ลบ", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+}
+
+private fun formatArchiveFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    return String.format(Locale.US, "%.1f MB", kb / 1024.0)
 }
 
 private fun resolveDisplayName(context: Context, uri: Uri): String {

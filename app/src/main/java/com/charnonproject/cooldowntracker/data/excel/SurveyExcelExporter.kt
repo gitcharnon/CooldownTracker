@@ -14,6 +14,7 @@ import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.repository.SurveyArchiveModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.w3c.dom.Document
@@ -136,20 +137,9 @@ class SurveyExcelExporter(
                 ?: error("กรุณาเลือกไฟล์รายงาน (.xlsx) ต้นฉบับก่อนส่งออก")
             val templateUri = uriString.toUri()
 
-            val patches = SurveyCellMapper.buildCellPatches(records, events)
-
-            val firstRecord = records.firstOrNull()
-            val checkInShift = firstRecord?.shiftType ?: SurveyCellMapper.decodeSlot(0).second
-            val checkInDay = firstRecord?.dayNumber ?: session.dayNumber
-            val orderedCheckInCells =
-                SurveyCellMapper.getOrderedCheckInCellsForDay(checkInDay, checkInShift)
-            val detailFallbackCell = SurveyCellMapper.getShiftDetailCell(checkInDay, checkInShift)
-            val stampText = SurveyCellMapper.buildCheckInStamp(
-                session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
-            )
-
-            // เตรียมโฟลเดอร์ปลายทางใน cacheDir
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            cleanupOldTempExports(exportDir)
+
             val baseName = (session.templateFileName ?: session.siteName)
                 .removeSuffix(".xlsx")
                 .replace(Regex("[^a-zA-Z0-9ก-๙ _-]"), "_")
@@ -159,42 +149,14 @@ class SurveyExcelExporter(
             val inputStream = context.contentResolver.openInputStream(templateUri)
                 ?: error("ไม่สามารถเปิดไฟล์ต้นฉบับได้ กรุณาเลือกไฟล์ใหม่อีกครั้ง")
 
-            val zipEntries = LinkedHashMap<String, ByteArray>()
             inputStream.use { rawIn ->
-                ZipInputStream(rawIn).use { zis ->
-                    var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null) {
-                        zipEntries[entry.name] = zis.readBytes()
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            }
-
-            val sharedStrings = zipEntries["xl/sharedStrings.xml"]
-                ?.let { parseSharedStrings(it) }
-                .orEmpty()
-
-            ZipOutputStream(FileOutputStream(outFile)).use { zos ->
-                zipEntries.forEach { (entryName, entryBytes) ->
-                    val finalBytes = if (entryName == "xl/worksheets/sheet1.xml") {
-                        patchSheetXml(
-                            xmlBytes = entryBytes,
-                            patches = patches,
-                            sharedStrings = sharedStrings,
-                            orderedCheckInCells = orderedCheckInCells,
-                            detailFallbackCell = detailFallbackCell,
-                            workerName = session.workerName,
-                            stampText = stampText
-                        )
-                    } else {
-                        entryBytes
-                    }
-
-                    zos.putNextEntry(ZipEntry(entryName))
-                    zos.write(finalBytes)
-                    zos.closeEntry()
-                }
+                writePatchedWorkbook(
+                    rawInputStream = rawIn,
+                    outFile = outFile,
+                    session = session,
+                    records = records,
+                    events = events
+                )
             }
 
             FileProvider.getUriForFile(
@@ -202,6 +164,172 @@ class SurveyExcelExporter(
                 "${context.packageName}.fileprovider",
                 outFile
             )
+        }
+    }
+
+    /**
+     * บันทึกไฟล์ .xlsx ฉบับสมบูรณ์เข้าคลังถาวรในเครื่อง (filesDir/survey_archive) ตอนจบงาน
+     * หาก user กดข้ามไม่ได้แนบไฟล์ต้นฉบับมา จะสร้างจาก assets/survey_template.xlsx ให้อัตโนมัติ
+     */
+    suspend fun saveSessionToArchive(
+        session: SurveySessionModel,
+        records: List<SurveyRecordModel>,
+        events: List<SurveyEventLogModel>,
+        assetFileName: String = "survey_template.xlsx"
+    ): Result<SurveyArchiveModel> = withContext(Dispatchers.IO) {
+        runCatching {
+            val archiveDir = File(context.filesDir, "survey_archive").apply { mkdirs() }
+            val baseName = (session.templateFileName ?: session.siteName)
+                .removeSuffix(".xlsx")
+                .ifBlank { session.siteCode }
+                .ifBlank { "รายงานหน้างาน" }
+                .replace(Regex("[^a-zA-Z0-9ก-๙ _-]"), "_")
+            val now = System.currentTimeMillis()
+            val timeTag = SimpleDateFormat("ddMM_HHmmss", Locale.US).format(Date(now))
+            val fileName = "${baseName}_$timeTag.xlsx"
+            val outFile = File(archiveDir, fileName)
+
+            val templateStream = session.templateFileUri?.let { uriStr ->
+                runCatching { context.contentResolver.openInputStream(uriStr.toUri()) }.getOrNull()
+            }
+
+            val extraHeaderPatches = if (templateStream == null) {
+                buildList {
+                    session.siteCode.trim().takeIf { it.isNotEmpty() }?.let {
+                        add(CellPatch("E1", it, isNumber = false))
+                    }
+                    session.siteName.trim().takeIf { it.isNotEmpty() }?.let {
+                        add(CellPatch("K1", "site $it", isNumber = false))
+                    }
+                }
+            } else {
+                emptyList()
+            }
+
+            (templateStream ?: context.assets.open(assetFileName)).use { rawIn ->
+                writePatchedWorkbook(
+                    rawInputStream = rawIn,
+                    outFile = outFile,
+                    session = session,
+                    records = records,
+                    events = events,
+                    extraHeaderPatches = extraHeaderPatches
+                )
+            }
+
+            SurveyArchiveModel(
+                fileName = fileName,
+                filePath = outFile.absolutePath,
+                siteCode = session.siteCode,
+                siteName = session.siteName,
+                workerName = session.workerName,
+                dayNumber = session.dayNumber,
+                startEpoch = session.startEpoch,
+                endEpoch = session.endEpoch,
+                fileSizeBytes = outFile.length(),
+                createdAtEpoch = now
+            )
+        }
+    }
+
+    /** คืน FileProvider Uri สำหรับเปิดดูหรือแชร์ไฟล์จากคลัง */
+    fun getShareableArchiveUri(filePath: String): Uri? {
+        val srcFile = File(filePath)
+        if (!srcFile.exists()) return null
+        return runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", srcFile)
+        }.getOrElse {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            cleanupOldTempExports(exportDir)
+            val tempFile = File(exportDir, srcFile.name)
+            srcFile.copyTo(tempFile, overwrite = true)
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
+        }
+    }
+
+    fun deleteArchiveFiles(paths: List<String>) {
+        paths.forEach { path ->
+            runCatching {
+                val f = File(path)
+                if (f.exists()) f.delete()
+            }
+        }
+    }
+
+    fun clearAllArchiveFiles() {
+        runCatching {
+            val archiveDir = File(context.filesDir, "survey_archive")
+            if (archiveDir.exists()) {
+                archiveDir.listFiles()?.forEach { it.delete() }
+            }
+        }
+    }
+
+    private fun cleanupOldTempExports(exportDir: File) {
+        val cutoff = System.currentTimeMillis() - (24 * 3_600_000L)
+        runCatching {
+            exportDir.listFiles()?.forEach { file ->
+                if (file.lastModified() < cutoff) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    private fun writePatchedWorkbook(
+        rawInputStream: java.io.InputStream,
+        outFile: File,
+        session: SurveySessionModel,
+        records: List<SurveyRecordModel>,
+        events: List<SurveyEventLogModel>,
+        extraHeaderPatches: List<CellPatch> = emptyList()
+    ) {
+        val patches = extraHeaderPatches + SurveyCellMapper.buildCellPatches(records, events)
+
+        val firstRecord = records.firstOrNull()
+        val checkInShift = firstRecord?.shiftType ?: SurveyCellMapper.decodeSlot(0).second
+        val checkInDay = firstRecord?.dayNumber ?: session.dayNumber
+        val orderedCheckInCells =
+            SurveyCellMapper.getOrderedCheckInCellsForDay(checkInDay, checkInShift)
+        val detailFallbackCell = SurveyCellMapper.getShiftDetailCell(checkInDay, checkInShift)
+        val stampText = SurveyCellMapper.buildCheckInStamp(
+            session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
+        )
+
+        val zipEntries = LinkedHashMap<String, ByteArray>()
+        ZipInputStream(rawInputStream).use { zis ->
+            var entry: ZipEntry? = zis.nextEntry
+            while (entry != null) {
+                zipEntries[entry.name] = zis.readBytes()
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        val sharedStrings = zipEntries["xl/sharedStrings.xml"]
+            ?.let { parseSharedStrings(it) }
+            .orEmpty()
+
+        ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+            zipEntries.forEach { (entryName, entryBytes) ->
+                val finalBytes = if (entryName == "xl/worksheets/sheet1.xml") {
+                    patchSheetXml(
+                        xmlBytes = entryBytes,
+                        patches = patches,
+                        sharedStrings = sharedStrings,
+                        orderedCheckInCells = orderedCheckInCells,
+                        detailFallbackCell = detailFallbackCell,
+                        workerName = session.workerName,
+                        stampText = stampText
+                    )
+                } else {
+                    entryBytes
+                }
+
+                zos.putNextEntry(ZipEntry(entryName))
+                zos.write(finalBytes)
+                zos.closeEntry()
+            }
         }
     }
 
@@ -363,7 +491,6 @@ class SurveyExcelExporter(
             findRowElement(sheetData, rowNum) ?: createRowElement(doc, sheetData, ns, rowNum)
         val cellEl = findCellElement(rowEl, cellRef) ?: createCellElement(doc, rowEl, ns, cellRef)
 
-        // ล้างค่าเดิมออก (คง attribute style 's' เดิมไว้!)
         removeChildByLocalName(cellEl, "v")
         removeChildByLocalName(cellEl, "is")
         removeChildByLocalName(cellEl, "f")
