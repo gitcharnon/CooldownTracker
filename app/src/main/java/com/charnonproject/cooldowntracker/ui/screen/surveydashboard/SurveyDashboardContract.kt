@@ -70,6 +70,14 @@ object SurveyDashboardContract {
         data class AppendOvertime(val isHalfHour: Boolean) : Intent
         data class ToggleRealtimeEvent(val eventType: SurveyEventType) : Intent
         data class AddSpecialEvent(val note: String) : Intent
+        data class UpdateEventLog(
+            val eventId: Long,
+            val startEpoch: Long,
+            val endEpoch: Long?,
+            val note: String?
+        ) : Intent
+
+        data class DeleteEventLog(val eventId: Long) : Intent
         data object EndSession : Intent
         data object ExportAndEndSession : Intent
         data class ToggleSidebar(val enabled: Boolean) : Intent

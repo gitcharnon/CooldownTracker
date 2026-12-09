@@ -59,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,6 +102,7 @@ import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
@@ -120,6 +122,7 @@ fun SurveyDashboardScreen(
 
     var editingRecord by remember { mutableStateOf<SurveyRecordModel?>(null) }
     var showSpecialEventDialog by remember { mutableStateOf(false) }
+    var showManageEventsDialog by remember { mutableStateOf(false) }
     var showEndShiftConfirm by remember { mutableStateOf(false) }
     var pendingConfirmEndUri by remember { mutableStateOf<String?>(null) }
     var showPostShareEndDialog by remember { mutableStateOf(false) }
@@ -263,25 +266,13 @@ fun SurveyDashboardScreen(
                     .padding(innerPadding),
                 onBack = { showArchiveScreen = false },
                 onOpenArchive = {
-                    viewModel.onIntent(
-                        SurveyDashboardContract.Intent.OpenArchiveFile(
-                            it
-                        )
-                    )
+                    viewModel.onIntent(SurveyDashboardContract.Intent.OpenArchiveFile(it))
                 },
                 onShareArchive = {
-                    viewModel.onIntent(
-                        SurveyDashboardContract.Intent.ShareArchiveFile(
-                            it
-                        )
-                    )
+                    viewModel.onIntent(SurveyDashboardContract.Intent.ShareArchiveFile(it))
                 },
                 onDeleteArchive = {
-                    viewModel.onIntent(
-                        SurveyDashboardContract.Intent.DeleteArchiveFile(
-                            it
-                        )
-                    )
+                    viewModel.onIntent(SurveyDashboardContract.Intent.DeleteArchiveFile(it))
                 }
             )
         } else if (session == null && !state.isLoading) {
@@ -333,7 +324,8 @@ fun SurveyDashboardScreen(
                     } else {
                         showEndShiftConfirm = true
                     }
-                }
+                },
+                onManageEventsClick = { showManageEventsDialog = true }
             )
         }
     }
@@ -369,6 +361,26 @@ fun SurveyDashboardScreen(
             onSave = { note ->
                 viewModel.onIntent(SurveyDashboardContract.Intent.AddSpecialEvent(note))
                 showSpecialEventDialog = false
+            }
+        )
+    }
+
+    if (showManageEventsDialog) {
+        ManageEventsDialog(
+            events = state.events,
+            onDismiss = { showManageEventsDialog = false },
+            onUpdateEvent = { id, startEpoch, endEpoch, note ->
+                viewModel.onIntent(
+                    SurveyDashboardContract.Intent.UpdateEventLog(
+                        eventId = id,
+                        startEpoch = startEpoch,
+                        endEpoch = endEpoch,
+                        note = note
+                    )
+                )
+            },
+            onDeleteEvent = { id ->
+                viewModel.onIntent(SurveyDashboardContract.Intent.DeleteEventLog(id))
             }
         )
     }
@@ -494,7 +506,8 @@ private fun ActiveShiftView(
     onOvertime: (isHalfHour: Boolean) -> Unit,
     onToggleEvent: (SurveyEventType) -> Unit,
     onEndShiftClick: () -> Unit,
-    onEndAndExportClick: () -> Unit
+    onEndAndExportClick: () -> Unit,
+    onManageEventsClick: () -> Unit
 ) {
     val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -738,21 +751,47 @@ private fun ActiveShiftView(
                 if (allEvents.isNotEmpty()) {
                     val grouped = allEvents.groupBy { it.eventType }
                     Surface(
+                        onClick = onManageEventsClick,
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "สรุปเหตุการณ์ที่บันทึกไว้",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyberColors.Teal,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "แก้ไขเหตุการณ์",
+                                        tint = CyberColors.Teal,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "แตะเพื่อแก้ไข",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyberColors.Teal
+                                    )
+                                }
+                            }
                             grouped.forEach { (type, list) ->
                                 Text(
-                                    text = "${type.emoji} ${type.label}: ${
-                                        SurveyCellMapper.formatEventCellValue(
-                                            list
-                                        )
-                                    }",
+                                    text = "${type.emoji} ${type.label}: ${SurveyCellMapper.formatEventCellValue(list)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1081,6 +1120,229 @@ private fun ArchiveReportsView(
             }
         )
     }
+}
+
+@Composable
+private fun ManageEventsDialog(
+    events: List<SurveyEventLogModel>,
+    onDismiss: () -> Unit,
+    onUpdateEvent: (id: Long, startEpoch: Long, endEpoch: Long?, note: String?) -> Unit,
+    onDeleteEvent: (id: Long) -> Unit
+) {
+    var editingEvent by remember { mutableStateOf<SurveyEventLogModel?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "จัดการเหตุการณ์ (${events.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            if (events.isEmpty()) {
+                Text(
+                    text = "ไม่มีรายการเหตุการณ์ในผลัดนี้",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(events, key = { it.id }) { ev ->
+                        val summaryText = SurveyCellMapper.formatEventCellValue(listOf(ev))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${ev.eventType.emoji} ${ev.eventType.label} (วันที่ ${ev.dayNumber})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = summaryText.ifBlank { "-" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CyberColors.Teal
+                                    )
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = { editingEvent = ev },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "แก้ไข",
+                                            tint = CyberColors.Teal,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteEvent(ev.id) },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "ลบ",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("ปิด") }
+        }
+    )
+
+    editingEvent?.let { target ->
+        EditSingleEventDialog(
+            event = target,
+            onDismiss = { editingEvent = null },
+            onSave = { startEpoch, endEpoch, note ->
+                onUpdateEvent(target.id, startEpoch, endEpoch, note)
+                editingEvent = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditSingleEventDialog(
+    event: SurveyEventLogModel,
+    onDismiss: () -> Unit,
+    onSave: (startEpoch: Long, endEpoch: Long?, note: String?) -> Unit
+) {
+    val context = LocalContext.current
+    val fmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val isNoteOnly =
+        !event.eventType.isToggle || (event.startEpoch <= 0L && !event.note.isNullOrBlank())
+
+    var noteText by remember(event.id) { mutableStateOf(event.note.orEmpty()) }
+    var startTimeText by remember(event.id) {
+        mutableStateOf(if (event.startEpoch > 0L) fmt.format(Date(event.startEpoch)) else "")
+    }
+    var endTimeText by remember(event.id) {
+        mutableStateOf(event.endEpoch?.takeIf { it > 0L }?.let { fmt.format(Date(it)) }.orEmpty())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "แก้ไข ${event.eventType.emoji} ${event.eventType.label}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isNoteOnly) {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        label = { Text("รายละเอียดเหตุการณ์") },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = startTimeText,
+                        onValueChange = { startTimeText = it },
+                        label = { Text("เวลาเริ่ม (เช่น 06:30)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = endTimeText,
+                        onValueChange = { endTimeText = it },
+                        label = { Text("เวลาจบ (เว้นว่างถ้ายังไม่จบ)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ยกเลิก") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isNoteOnly) {
+                        if (noteText.isBlank()) {
+                            Toast.makeText(context, "กรุณากรอกรายละเอียด", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        onSave(0L, 0L, noteText.trim())
+                    } else {
+                        val baseEpoch =
+                            event.startEpoch.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        val parsedStart = parseClockInputToEpoch(startTimeText, baseEpoch)
+                        if (parsedStart == null) {
+                            Toast.makeText(
+                                context,
+                                "รูปแบบเวลาเริ่มไม่ถูกต้อง (ตัวอย่าง 06:30)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@Button
+                        }
+                        val parsedEnd = if (endTimeText.isBlank()) {
+                            null
+                        } else {
+                            val rawEnd = parseClockInputToEpoch(endTimeText, parsedStart)
+                            if (rawEnd == null) {
+                                Toast.makeText(
+                                    context,
+                                    "รูปแบบเวลาจบไม่ถูกต้อง (ตัวอย่าง 20:30)",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@Button
+                            }
+                            if (rawEnd < parsedStart) rawEnd + 24 * 3_600_000L else rawEnd
+                        }
+                        onSave(parsedStart, parsedEnd, null)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal)
+            ) {
+                Text("บันทึก", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+private fun parseClockInputToEpoch(input: String, baseEpoch: Long): Long? {
+    val m = Regex("""^\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*$""").find(input) ?: return null
+    val h = m.groupValues[1].toIntOrNull() ?: return null
+    val min = m.groupValues[2].toIntOrNull() ?: return null
+    if (h !in 0..23 || min !in 0..59) return null
+    return Calendar.getInstance().apply {
+        timeInMillis = baseEpoch
+        set(Calendar.HOUR_OF_DAY, h)
+        set(Calendar.MINUTE, min)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
 }
 
 private fun formatArchiveFileSize(bytes: Long): String {

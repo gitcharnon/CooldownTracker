@@ -5,6 +5,11 @@
 
 package com.charnonproject.cooldowntracker.ui.screen.surveysidebar
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -282,6 +288,10 @@ fun SurveySidebarContent(
                         record = nextPending,
                         defaultRole = session.defaultRole,
                         onCancel = { isQuickLogMode = false },
+                        onSharedCollapse = {
+                            isQuickLogMode = false
+                            isExpanded = false
+                        },
                         onSave = { p1, p2, p3, v1, v2, v3, remark ->
                             onSaveHourlyGrid(nextPending.id, p1, p2, p3, v1, v2, v3, remark)
                             isQuickLogMode = false
@@ -480,6 +490,7 @@ private fun SidebarQuickGridForm(
     record: SurveyRecordModel,
     defaultRole: SurveyRole,
     onCancel: () -> Unit,
+    onSharedCollapse: () -> Unit,
     onSave: (Int?, Int?, Int?, Int?, Int?, Int?, String?) -> Unit
 ) {
     val context = LocalContext.current
@@ -522,6 +533,12 @@ private fun SidebarQuickGridForm(
             }
         }
     }
+
+    val shareText = buildShareNumbersText(
+        defaultCol = defaultRole.columnIndex,
+        p1 = p1, p2 = p2, p3 = p3,
+        v1 = v1, v2 = v2, v3 = v3
+    )
 
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -584,6 +601,40 @@ private fun SidebarQuickGridForm(
             modifier = Modifier.fillMaxWidth()
         )
 
+        OutlinedButton(
+            onClick = {
+                if (shareText == null) {
+                    Toast.makeText(context, "กรุณากรอกหรือแคปตัวเลขก่อนส่ง", Toast.LENGTH_SHORT).show()
+                } else {
+                    shareNumbersToFriend(context, shareText)
+                    onSharedCollapse()
+                }
+            },
+            border = BorderStroke(
+                1.dp,
+                if (shareText != null) CyberColors.Neon.copy(alpha = 0.7f) else Color(0xFF475569)
+            ),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(
+                imageVector = Icons.Default.Share,
+                contentDescription = null,
+                tint = if (shareText != null) CyberColors.Neon else CyberColors.HudMutedText,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (shareText != null) "ส่งตัวเลขให้เพื่อน: $shareText" else "ส่งตัวเลขให้เพื่อน (LINE / แชท)",
+                color = if (shareText != null) CyberColors.Neon else CyberColors.HudMutedText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
@@ -605,6 +656,47 @@ private fun SidebarQuickGridForm(
                 Text("บันทึก", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
+    }
+}
+
+private fun buildShareNumbersText(
+    defaultCol: Int,
+    p1: String, p2: String, p3: String,
+    v1: String, v2: String, v3: String
+): String? {
+    val peopleCols = listOf(p1.trim(), p2.trim(), p3.trim())
+    val vehicleCols = listOf(v1.trim(), v2.trim(), v3.trim())
+    val idx = (defaultCol - 1).coerceIn(0, 2)
+
+    val people = peopleCols[idx].ifBlank { peopleCols.firstOrNull { it.isNotBlank() }.orEmpty() }
+    val vehicle = vehicleCols[idx].ifBlank { vehicleCols.firstOrNull { it.isNotBlank() }.orEmpty() }
+
+    if (vehicle.isBlank() && people.isBlank()) return null
+
+    return buildList {
+        if (vehicle.isNotBlank()) add("รถ $vehicle")
+        if (people.isNotBlank()) add("คน $people")
+    }.joinToString(" ")
+}
+
+private fun shareNumbersToFriend(context: Context, text: String) {
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("survey_numbers", text))
+    }
+    Toast.makeText(context, "คัดลอกแล้ว: $text", Toast.LENGTH_SHORT).show()
+
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    val chooser = Intent.createChooser(sendIntent, "ส่งตัวเลขให้เพื่อน").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching {
+        context.startActivity(chooser)
+    }.onFailure {
+        Toast.makeText(context, "ไม่พบแอปสำหรับแชร์ (คัดลอกข้อความไว้แล้ว)", Toast.LENGTH_SHORT).show()
     }
 }
 

@@ -15,6 +15,7 @@ import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardContract.Effect.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,13 +99,13 @@ class SurveyDashboardViewModel(
                         )
                         syncNextSurveyAlarm()
                         _effect.send(
-                            SurveyDashboardContract.Effect.ShowToast(
+                            ShowToast(
                                 "ผูกไฟล์ ${intent.fileName} และอัปเดตยอดเดิมเรียบร้อย"
                             )
                         )
                     }.onFailure {
                         _effect.send(
-                            SurveyDashboardContract.Effect.ShowToast(
+                            ShowToast(
                                 "ไฟล์ไม่ถูกต้อง กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น"
                             )
                         )
@@ -127,7 +128,7 @@ class SurveyDashboardViewModel(
                         remark = intent.remark
                     )
                     syncNextSurveyAlarm()
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึกยอดเรียบร้อย"))
+                    _effect.send(ShowToast("บันทึกยอดเรียบร้อย"))
                 }
             }
 
@@ -137,7 +138,7 @@ class SurveyDashboardViewModel(
                     repository.appendOvertimeSlot(session.id, intent.isHalfHour)
                     syncNextSurveyAlarm()
                     val label = if (intent.isHalfHour) "+30 นาที" else "+1 ชม."
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("เพิ่มรอบต่อเวลา $label แล้ว"))
+                    _effect.send(ShowToast("เพิ่มรอบต่อเวลา $label แล้ว"))
                 }
             }
 
@@ -154,7 +155,7 @@ class SurveyDashboardViewModel(
                 val currentDay = state.value.nextPendingRecord?.dayNumber ?: session.dayNumber
                 viewModelScope.launch {
                     repository.addSpecialEvent(session.id, currentDay, intent.note)
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("บันทึกเหตุการณ์พิเศษแล้ว"))
+                    _effect.send(ShowToast("บันทึกเหตุการณ์พิเศษแล้ว"))
                 }
             }
 
@@ -165,9 +166,9 @@ class SurveyDashboardViewModel(
                 viewModelScope.launch {
                     settingsPreferences.setSidebarEnabled(intent.enabled)
                     if (intent.enabled) {
-                        _effect.send(SurveyDashboardContract.Effect.RequestOverlayPermission)
+                        _effect.send(RequestOverlayPermission)
                     } else {
-                        _effect.send(SurveyDashboardContract.Effect.StopSidebar)
+                        _effect.send(StopSidebar)
                     }
                 }
             }
@@ -176,9 +177,9 @@ class SurveyDashboardViewModel(
                 viewModelScope.launch {
                     val uri = excelExporter.getShareableArchiveUri(intent.archive.filePath)
                     if (uri != null) {
-                        _effect.send(SurveyDashboardContract.Effect.OpenExcelUri(uri.toString()))
+                        _effect.send(OpenExcelUri(uri.toString()))
                     } else {
-                        _effect.send(SurveyDashboardContract.Effect.ShowToast("ไม่พบไฟล์ในเครื่องแล้ว"))
+                        _effect.send(ShowToast("ไม่พบไฟล์ในเครื่องแล้ว"))
                     }
                 }
             }
@@ -187,9 +188,9 @@ class SurveyDashboardViewModel(
                 viewModelScope.launch {
                     val uri = excelExporter.getShareableArchiveUri(intent.archive.filePath)
                     if (uri != null) {
-                        _effect.send(SurveyDashboardContract.Effect.ShareExcelUri(uri.toString()))
+                        _effect.send(ShareExcelUri(uri.toString()))
                     } else {
-                        _effect.send(SurveyDashboardContract.Effect.ShowToast("ไม่พบไฟล์ในเครื่องแล้ว"))
+                        _effect.send(ShowToast("ไม่พบไฟล์ในเครื่องแล้ว"))
                     }
                 }
             }
@@ -200,7 +201,26 @@ class SurveyDashboardViewModel(
                     if (path != null) {
                         excelExporter.deleteArchiveFiles(listOf(path))
                     }
-                    _effect.send(SurveyDashboardContract.Effect.ShowToast("ลบใบรายงานออกจากคลังแล้ว"))
+                    _effect.send(ShowToast("ลบใบรายงานออกจากคลังแล้ว"))
+                }
+            }
+
+            is SurveyDashboardContract.Intent.UpdateEventLog -> {
+                viewModelScope.launch {
+                    repository.updateEventLog(
+                        eventId = intent.eventId,
+                        startEpoch = intent.startEpoch,
+                        endEpoch = intent.endEpoch,
+                        note = intent.note
+                    )
+                    _effect.send(ShowToast("แก้ไขเหตุการณ์แล้ว"))
+                }
+            }
+
+            is SurveyDashboardContract.Intent.DeleteEventLog -> {
+                viewModelScope.launch {
+                    repository.deleteEventLog(intent.eventId)
+                    _effect.send(ShowToast("ลบเหตุการณ์แล้ว"))
                 }
             }
         }
@@ -212,10 +232,11 @@ class SurveyDashboardViewModel(
         viewModelScope.launch {
             var archivedOk = false
             if (session != null) {
+                val finalizedEvents = repository.finalizeOngoingEventsForShiftEnd(session.id)
                 excelExporter.saveSessionToArchive(
                     session = session,
                     records = current.records,
-                    events = current.events
+                    events = finalizedEvents
                 ).onSuccess { archive ->
                     val prunedPaths = repository.saveArchiveRecord(archive, maxKeepCount = 30)
                     excelExporter.deleteArchiveFiles(prunedPaths)
@@ -230,7 +251,7 @@ class SurveyDashboardViewModel(
             } else {
                 "จบงานเรียบร้อย"
             }
-            _effect.send(SurveyDashboardContract.Effect.ShowToast(msg))
+            _effect.send(ShowToast(msg))
         }
     }
 
@@ -247,12 +268,12 @@ class SurveyDashboardViewModel(
             isExporting.value = false
             result.onSuccess { uri ->
                 if (openExternally) {
-                    _effect.send(SurveyDashboardContract.Effect.OpenExcelUri(uri.toString()))
+                    _effect.send(OpenExcelUri(uri.toString()))
                 } else {
-                    _effect.send(SurveyDashboardContract.Effect.ShareExcelUri(uri.toString()))
+                    _effect.send(ShareExcelUri(uri.toString()))
                 }
             }.onFailure { err ->
-                _effect.send(SurveyDashboardContract.Effect.ShowToast("เปิด/ส่งออกไฟล์ไม่สำเร็จ: ${err.message}"))
+                _effect.send(ShowToast("เปิด/ส่งออกไฟล์ไม่สำเร็จ: ${err.message}"))
             }
         }
     }
@@ -262,17 +283,18 @@ class SurveyDashboardViewModel(
         val session = current.activeSession ?: return
         viewModelScope.launch {
             isExporting.value = true
+            val finalizedEvents = repository.finalizeOngoingEventsForShiftEnd(session.id)
             val result = excelExporter.exportPatchedExcel(
                 session = session,
                 records = current.records,
-                events = current.events
+                events = finalizedEvents
             )
             isExporting.value = false
             result.onSuccess { uri ->
-                _effect.send(SurveyDashboardContract.Effect.ShareExcelThenConfirmEnd(uri.toString()))
+                _effect.send(ShareExcelThenConfirmEnd(uri.toString()))
             }.onFailure { err ->
                 _effect.send(
-                    SurveyDashboardContract.Effect.ShowToast(
+                    ShowToast(
                         "ส่งออกไฟล์ไม่สำเร็จ: ${err.message}"
                     )
                 )
@@ -283,7 +305,7 @@ class SurveyDashboardViewModel(
     private fun startSession(intent: SurveyDashboardContract.Intent.StartSession) {
         if (intent.workerName.isBlank()) {
             viewModelScope.launch {
-                _effect.send(SurveyDashboardContract.Effect.ShowToast("กรุณากรอกชื่อผู้ปฏิบัติงาน"))
+                _effect.send(ShowToast("กรุณากรอกชื่อผู้ปฏิบัติงาน"))
             }
             return
         }
@@ -375,7 +397,7 @@ class SurveyDashboardViewModel(
             val stamp = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
             )
-            _effect.send(SurveyDashboardContract.Effect.ShowToast("เริ่มผลัดแล้ว · $stamp"))
+            _effect.send(ShowToast("เริ่มผลัดแล้ว · $stamp"))
         }
     }
 

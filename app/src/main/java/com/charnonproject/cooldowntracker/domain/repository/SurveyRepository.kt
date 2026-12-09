@@ -82,6 +82,15 @@ interface SurveyRepository {
     ): QueryResult<Long>
 
     suspend fun addSpecialEvent(sessionId: Long, dayNumber: Int, note: String)
+    suspend fun updateEventLog(
+        eventId: Long,
+        startEpoch: Long,
+        endEpoch: Long?,
+        note: String?
+    )
+
+    suspend fun deleteEventLog(eventId: Long)
+    suspend fun finalizeOngoingEventsForShiftEnd(sessionId: Long): List<SurveyEventLogModel>
 
     suspend fun getNextPendingAlarmTarget(): SurveyAlarmTarget?
     suspend fun endActiveSession(): QueryResult<Long>

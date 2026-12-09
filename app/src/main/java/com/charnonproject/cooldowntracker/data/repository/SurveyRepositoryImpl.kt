@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -402,18 +403,93 @@ class SurveyRepositoryImpl(
     override suspend fun addSpecialEvent(sessionId: Long, dayNumber: Int, note: String) =
         withContext(Dispatchers.IO) {
             if (note.isBlank()) return@withContext
-            val now = System.currentTimeMillis()
             val cell = SurveyCellMapper.getEventCell(dayNumber, SurveyEventType.SPECIAL)
             queries.insertEventLog(
                 sessionId = sessionId,
                 dayNumber = dayNumber.toLong(),
                 eventType = SurveyEventType.SPECIAL.name,
-                startEpoch = now,
-                endEpoch = now,
+                startEpoch = 0L,
+                endEpoch = 0L,
                 note = note.trim(),
                 targetCell = cell,
                 syncStatus = SurveySyncStatus.PENDING.name
             )
+        }
+
+    override suspend fun updateEventLog(
+        eventId: Long,
+        startEpoch: Long,
+        endEpoch: Long?,
+        note: String?
+    ) {
+        withContext(Dispatchers.IO) {
+            queries.updateEventLog(
+                startEpoch = startEpoch,
+                endEpoch = endEpoch,
+                note = note?.trim()?.takeIf { it.isNotEmpty() },
+                id = eventId
+            )
+        }
+    }
+
+    override suspend fun deleteEventLog(eventId: Long) {
+        withContext(Dispatchers.IO) {
+            queries.deleteEventLogById(eventId)
+        }
+    }
+    override suspend fun finalizeOngoingEventsForShiftEnd(sessionId: Long): List<SurveyEventLogModel> =
+        withContext(Dispatchers.IO) {
+            val session = queries.selectActiveSession().executeAsOneOrNull()
+                ?: return@withContext queries.selectEventsBySession(sessionId)
+                    .executeAsList()
+                    .map { it.toModel() }
+
+            val endHour = Calendar.getInstance()
+                .apply { timeInMillis = session.endEpoch }
+                .get(Calendar.HOUR_OF_DAY)
+            val isNightShift = endHour in 0..10
+
+            if (isNightShift) {
+                val now = System.currentTimeMillis()
+                val currentEvents = queries.selectEventsBySession(sessionId).executeAsList()
+
+                queries.transaction {
+                    currentEvents.forEach { ev ->
+                        // ข้ามเหตุการณ์ที่ปิดไปแล้ว หรือไม่มีเวลาเริ่ม (เช่น SPECIAL)
+                        if (ev.endEpoch != null || ev.startEpoch <= 0L) return@forEach
+
+                        if (session.dayNumber == 1L && ev.dayNumber == 1L) {
+                            // ผลัดดึกวันที่ 1: ถ้าเริ่มหลังเที่ยงคืน (00:00–11:59) และยังเปิดค้างจนจบผลัด → โยนไปวันที่ 2
+                            val startHour = Calendar.getInstance()
+                                .apply { timeInMillis = ev.startEpoch }
+                                .get(Calendar.HOUR_OF_DAY)
+                            if (startHour in 0..11) {
+                                val eventType = runCatching {
+                                    SurveyEventType.valueOf(ev.eventType)
+                                }.getOrNull() ?: return@forEach
+                                val day2Cell = SurveyCellMapper.getEventCell(2, eventType)
+                                queries.moveEventLogToDay(
+                                    dayNumber = 2L,
+                                    targetCell = day2Cell,
+                                    id = ev.id
+                                )
+                            }
+                        } else if (session.dayNumber >= 2L) {
+                            // ผลัดดึกวันที่ 2 (วันสุดท้าย): ปิดเวลาจบให้อัตโนมัติ (ไม่เกินเวลาจบผลัด)
+                            val closeEpoch = if (now > session.endEpoch && session.endEpoch >= ev.startEpoch) {
+                                session.endEpoch
+                            } else {
+                                maxOf(now, ev.startEpoch)
+                            }
+                            queries.stopEventLog(endEpoch = closeEpoch, id = ev.id)
+                        }
+                    }
+                }
+            }
+
+            queries.selectEventsBySession(sessionId)
+                .executeAsList()
+                .map { it.toModel() }
         }
 
     // ──────────────────────────────────────────────────────────────────────────

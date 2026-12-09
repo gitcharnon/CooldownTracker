@@ -204,6 +204,24 @@ UPDATE SurveyEventLog
 SET endEpoch = ?, syncStatus = 'PENDING'
 WHERE id = ?;
 
+updateEventLog:
+UPDATE SurveyEventLog
+SET startEpoch = ?,
+    endEpoch = ?,
+    note = ?,
+    syncStatus = 'PENDING'
+WHERE id = ?;
+
+deleteEventLogById:
+DELETE FROM SurveyEventLog WHERE id = ?;
+
+moveEventLogToDay:
+UPDATE SurveyEventLog
+SET dayNumber = ?,
+    targetCell = ?,
+    syncStatus = 'PENDING'
+WHERE id = ?;
+
 -- ==============================================================================
 -- Queries: SurveyArchive
 -- ==============================================================================
