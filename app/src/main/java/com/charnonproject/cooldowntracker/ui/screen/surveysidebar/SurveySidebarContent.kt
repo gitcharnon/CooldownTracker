@@ -148,10 +148,9 @@ fun SurveySidebarContent(
             session != null -> CyberColors.TealDark
             else -> CyberColors.HudSurface
         }
-        val handleText = when {
+        val timerText = when {
             session == null -> "📊"
             isDue -> "🔔 ลงยอด"
-            hasOngoingEvent -> "⏱ ●${ongoingByType.size}"
             remaining != null -> {
                 if (remaining < 60_000L) {
                     val secs = ((remaining + 999L) / 1000L).coerceIn(1L, 59L)
@@ -176,15 +175,33 @@ fun SurveySidebarContent(
                 .clip(panelShape)
                 .background(handleColor.copy(alpha = collapsedAlpha))
                 .clickable { isExpanded = true }
-                .padding(horizontal = 10.dp, vertical = 18.dp),
+                .padding(
+                    horizontal = 10.dp,
+                    vertical = if (hasOngoingEvent) 12.dp else 18.dp
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = handleText,
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = timerText,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                if (hasOngoingEvent) {
+                    val ongoingCount = ongoingByType.size
+                    val latestEmoji = ongoingByType.keys.first().emoji
+                    Text(
+                        text = if (ongoingCount == 1) latestEmoji else "$ongoingCount $latestEmoji",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
         return
     }
@@ -682,6 +699,7 @@ private fun buildShareNumbersText(
 private fun shareNumbersToFriend(context: Context, text: String) {
     runCatching {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        @Suppress("UsePropertyAccessSyntax")
         clipboard?.setPrimaryClip(ClipData.newPlainText("survey_numbers", text))
     }
     Toast.makeText(context, "คัดลอกแล้ว: $text", Toast.LENGTH_SHORT).show()

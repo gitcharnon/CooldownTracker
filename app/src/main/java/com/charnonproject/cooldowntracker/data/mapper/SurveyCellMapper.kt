@@ -15,6 +15,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 data class CellPatch(
     val cell: String,
@@ -131,21 +133,28 @@ object SurveyCellMapper {
         return "$col$row"
     }
 
-    /** รวมช่วงเวลาเหตุการณ์ชนิดเดียวกันในวันเดียวกัน เช่น "07:13-07:32, 11:40-12:05" */
+    /**
+     * รวมช่วงเวลาเหตุการณ์ชนิดเดียวกันในวันเดียวกัน เช่น "07:13-07:32, 11:40-12:05"
+     * - เหตุการณ์พิเศษ (SPECIAL) หรือข้อความเดิมที่ไม่มีเวลา (startEpoch == 0L) จะแสดงข้อความตรงๆ โดยไม่เติมเวลาเพิ่ม
+     */
     fun formatEventCellValue(events: List<SurveyEventLogModel>): String {
         val fmt = SimpleDateFormat("HH:mm", Locale.US)
-        return events.sortedBy { it.startEpoch }.joinToString(", ") { ev ->
-            val startStr = fmt.format(Date(ev.startEpoch))
+        return events.sortedBy { it.startEpoch }.mapNotNull { ev ->
+            val text = ev.note?.trim().orEmpty()
             when {
                 !ev.eventType.isToggle -> {
-                    val text = ev.note?.trim().orEmpty()
-                    if (text.isNotEmpty()) "$startStr $text" else startStr
+                    when {
+                        text.isNotEmpty() -> text
+                        ev.startEpoch > 0L -> fmt.format(Date(ev.startEpoch))
+                        else -> null
+                    }
                 }
 
-                ev.endEpoch != null -> "$startStr-${fmt.format(Date(ev.endEpoch))}"
-                else -> "$startStr-..."
+                ev.startEpoch <= 0L && text.isNotEmpty() -> text
+                ev.endEpoch != null -> "${fmt.format(Date(ev.startEpoch))}-${fmt.format(Date(ev.endEpoch))}"
+                else -> "${fmt.format(Date(ev.startEpoch))}-..."
             }
-        }
+        }.joinToString(", ")
     }
 
     /** รวบรวมเซลล์ทั้งหมดที่ต้องเขียนลงไฟล์ Excel (คน/รถ/หมายเหตุ/เหตุการณ์แถว 48–53) */
@@ -155,7 +164,6 @@ object SurveyCellMapper {
     ): List<CellPatch> {
         val patches = mutableListOf<CellPatch>()
 
-        // 1. ยอดรายชั่วโมง (เฉพาะช่องที่ไม่ใช่ null — ไม่เขียน 0 ทับเซลล์ว่าง)
         records.filter { it.isRecorded }.forEach { rec ->
             val row = mapHourlyRowCells(rec.dayNumber, rec.shiftType, rec.hourIndex)
             rec.peopleCol1?.let { patches.add(CellPatch(row.peopleCol1Cell, it, true)) }
@@ -169,7 +177,6 @@ object SurveyCellMapper {
             }
         }
 
-        // 2. เหตุการณ์เรียลไทม์แถว 48–53 (รวมตามวัน + ประเภทเหตุการณ์)
         events.groupBy { it.dayNumber to it.eventType }.forEach { (key, groupEvents) ->
             val (dayNum, eventType) = key
             val cell = getEventCell(dayNum, eventType)
@@ -258,7 +265,6 @@ object SurveyCellMapper {
         val endEpoch = candidateRecords.lastOrNull()?.scheduledEpoch
             ?: (shiftStartEpoch + durationHours * 3_600_000L)
 
-        // กรองเฉพาะรอบปลุกที่ยังมาไม่ถึงเทียบกับเวลาเข้างานจริง แล้วแปะหมายเหตุที่รอบแรก
         val activeRecords = candidateRecords
             .filter { it.scheduledEpoch > actualStartEpoch }
             .ifEmpty { candidateRecords.takeLast(1) }
@@ -270,10 +276,29 @@ object SurveyCellMapper {
     }
 
     /**
+     * แปลงเลขทศนิยม Serial Time ของ Excel เช่น "0.2708333333333333" -> Pair(6, 30)
+     * รองรับทั้งเลขสัดส่วนวัน (0.25, 0.5, 0.75, 0.270833...) และเลขวัน+เวลา (46357.270833...)
+     */
+    fun parseExcelSerialTime(raw: String): Pair<Int, Int>? {
+        val trimmed = raw.trim()
+        val isExactQuarter = trimmed == "0.25" || trimmed == "0.5" || trimmed == "0.75"
+        val isLongFraction = Regex("""^0?\.\d{3,}$""").matches(trimmed)
+        val isDateTimeSerial = Regex("""^\d{4,5}\.\d{3,}$""").matches(trimmed)
+        if (!isExactQuarter && !isLongFraction && !isDateTimeSerial) return null
+
+        val value = trimmed.toDoubleOrNull() ?: return null
+        val frac = value - floor(value)
+        if (frac !in 0.0..<1.0) return null
+        val totalMinutes = (frac * 24.0 * 60.0).roundToInt() % (24 * 60)
+        return (totalMinutes / 60) to (totalMinutes % 60)
+    }
+
+    /**
      * แกะเหตุการณ์เดิมจากเซลล์ C48..C53 (วันที่ 1) และ M48..M53 (วันที่ 2)
-     * รองรับทั้งรูปแบบจากแอป ("08:15-09:30", "14:20-...") และที่กรอกมือ ("08.15 - 09.30", "14.20 -", "14:20")
-     * - หากไม่มีเวลาปิด (เช่น "14.20 -" หรือ "14:20-...") -> endEpoch = null (ปุ่มจะไฮไลต์ค้างให้กดปิดต่อ)
-     * - BREAK (พัก/ห้องน้ำ) นำเข้าเฉพาะรอบที่ปิดแล้ว เพื่อไม่ให้ค้างข้ามผลัด
+     * - รองรับเลข Serial Time ของ Excel (เช่น 0.27083333... -> 06:30)
+     * - รองรับข้อความเวลาปกติ ("08:15-09:30", "14.20 -", "14:20-...")
+     * - เหตุการณ์พิเศษ (SPECIAL) คงข้อความเดิมไว้ตรงๆ ไม่เติมเวลาเพิ่ม
+     * - พัก/ห้องน้ำ (BREAK) เก็บเฉพาะรอบที่ปิดแล้วหรือข้อความเดิม (ไม่ค้างปุ่มข้ามผลัด)
      */
     fun parseEventsFromCellMap(
         cellMap: Map<String, String>,
@@ -283,8 +308,7 @@ object SurveyCellMapper {
 
         val result = mutableListOf<SurveyEventLogModel>()
         val rangeRegex =
-            Regex("""(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*[-–—]\s*(?:(\d{1,2})\s*[:.]\s*(\d{2}))?)?""")
-        val leadingTimeRegex = Regex("""^\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*(.*)$""")
+            Regex("""(?<!\d)(\d{1,2})\s*[:.]\s*(\d{2})(?!\d)(?:\s*[-–—]\s*(?:(?<!\d)(\d{1,2})\s*[:.]\s*(\d{2})(?!\d))?)?""")
 
         for (day in listOf(1, 2)) {
             for (eventType in SurveyEventType.entries) {
@@ -292,34 +316,18 @@ object SurveyCellMapper {
                 val raw = cellMap[cell]?.trim().orEmpty()
                 if (raw.isEmpty()) continue
 
+                // 1. เหตุการณ์พิเศษ (แถว 53): เก็บข้อความเดิมตรงๆ ไม่ต้องสร้างหรือเติมเลขเวลา
                 if (!eventType.isToggle) {
                     val chunks =
                         raw.split(Regex("[,;\n]+")).map { it.trim() }.filter { it.isNotEmpty() }
-                    chunks.forEachIndexed { idx, chunk ->
-                        val m = leadingTimeRegex.find(chunk)
-                        val startEpoch: Long
-                        val noteText: String
-                        if (m != null) {
-                            val h = m.groupValues[1].toIntOrNull()
-                            val min = m.groupValues[2].toIntOrNull()
-                            if (h != null && min != null && h in 0..23 && min in 0..59) {
-                                startEpoch = resolveImportedTime(referenceEpoch, h, min)
-                                noteText = m.groupValues[3].trim().ifEmpty { chunk }
-                            } else {
-                                startEpoch = referenceEpoch - ((chunks.size - idx) * 60_000L)
-                                noteText = chunk
-                            }
-                        } else {
-                            startEpoch = referenceEpoch - ((chunks.size - idx) * 60_000L)
-                            noteText = chunk
-                        }
+                    chunks.forEach { chunk ->
                         result.add(
                             SurveyEventLogModel(
                                 dayNumber = day,
                                 eventType = eventType,
-                                startEpoch = startEpoch,
-                                endEpoch = startEpoch,
-                                note = noteText,
+                                startEpoch = 0L,
+                                endEpoch = 0L,
+                                note = chunk,
                                 targetCell = cell,
                                 syncStatus = SurveySyncStatus.SYNCED
                             )
@@ -328,7 +336,51 @@ object SurveyCellMapper {
                     continue
                 }
 
-                rangeRegex.findAll(raw).forEach { m ->
+                // 2. กรณี Excel แปลงเวลาที่กรอก (เช่น 06:30) เป็นเลข Serial Time (0.2708333...)
+                val serialTime = parseExcelSerialTime(raw)
+                if (serialTime != null) {
+                    if (eventType != SurveyEventType.BREAK) {
+                        val startEpoch = resolveImportedTime(
+                            referenceEpoch,
+                            serialTime.first,
+                            serialTime.second
+                        )
+                        result.add(
+                            SurveyEventLogModel(
+                                dayNumber = day,
+                                eventType = eventType,
+                                startEpoch = startEpoch,
+                                endEpoch = null,
+                                note = null,
+                                targetCell = cell,
+                                syncStatus = SurveySyncStatus.SYNCED
+                            )
+                        )
+                    }
+                    continue
+                }
+
+                // 3. ข้อความช่วงเวลาปกติ (เช่น "06:30-20:30", "14.20 -", "08:15-09:30, 14:20-...")
+                val matches = rangeRegex.findAll(raw).toList()
+                if (matches.isEmpty()) {
+                    // ถ้าช่อง BREAK มีข้อความเดิมที่ไม่ได้เป็นรูปแบบเวลา ให้เก็บไว้ตรงๆ ไม่เติมเวลา
+                    if (eventType == SurveyEventType.BREAK) {
+                        result.add(
+                            SurveyEventLogModel(
+                                dayNumber = day,
+                                eventType = eventType,
+                                startEpoch = 0L,
+                                endEpoch = 0L,
+                                note = raw,
+                                targetCell = cell,
+                                syncStatus = SurveySyncStatus.SYNCED
+                            )
+                        )
+                    }
+                    continue
+                }
+
+                matches.forEach { m ->
                     val startH = m.groupValues[1].toIntOrNull() ?: return@forEach
                     val startM = m.groupValues[2].toIntOrNull() ?: return@forEach
                     if (startH !in 0..23 || startM !in 0..59) return@forEach
