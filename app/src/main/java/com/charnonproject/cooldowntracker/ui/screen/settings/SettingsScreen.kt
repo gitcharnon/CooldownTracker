@@ -393,19 +393,31 @@ fun SettingsScreen(
                     }
 
                     Column {
-                        val percent = (state.settings.sidebarCollapsedAlpha * 100).roundToInt()
-                        Text(
-                            "ความเข้มแถบตอนย่อเก็บ: $percent%",
-                            style = MaterialTheme.typography.titleSmall
-                        )
                         val sliderState = rememberSliderState(
                             value = state.settings.sidebarCollapsedAlpha,
                             trackRange = 0.3f..1.0f
                         )
+
+                        // อัปเดตค่าใน sliderState หากค่าจาก ViewModel/State เปลี่ยนแปลงจากภายนอก
+                        LaunchedEffect(state.settings.sidebarCollapsedAlpha) {
+                            if (sliderState.value != state.settings.sidebarCollapsedAlpha) {
+                                sliderState.value = state.settings.sidebarCollapsedAlpha
+                            }
+                        }
+
+                        val percent = (sliderState.value * 100).roundToInt()
+                        Text(
+                            text = "ความเข้มแถบตอนย่อเก็บ: $percent%",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+
                         Slider(
                             state = sliderState,
-                            onValueChange = {
-                                viewModel.onIntent(SettingsContract.Intent.ChangeSidebarAlpha(it))
+                            onValueChange = { sliderState.value = it },
+                            onValueChangeFinished = {
+                                viewModel.onIntent(
+                                    SettingsContract.Intent.ChangeSidebarAlpha(sliderState.value)
+                                )
                             }
                         )
                     }
