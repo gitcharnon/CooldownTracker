@@ -10,26 +10,38 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.alarm.AndroidAlarmScheduler
+import com.charnonproject.cooldowntracker.core.config.AppRemoteConfig
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
+import com.charnonproject.cooldowntracker.data.local.AppGuardPreferences
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.local.CooldownTrackerDatabase
 import com.charnonproject.cooldowntracker.data.local.DatabaseAdapters
 import com.charnonproject.cooldowntracker.data.ocr.SurveyOcrProcessor
+import com.charnonproject.cooldowntracker.data.remote.RemoteVersionDataSource
+import com.charnonproject.cooldowntracker.data.remote.TelemetryClient
 import com.charnonproject.cooldowntracker.data.repository.SurveyRepositoryImpl
 import com.charnonproject.cooldowntracker.data.repository.TimerRepositoryImpl
 import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
+import com.charnonproject.cooldowntracker.domain.usecase.CheckAppVersionUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.PauseTimerUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.ResetTimerUseCase
+import com.charnonproject.cooldowntracker.domain.usecase.SendTelemetryPingUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.StartTimerUseCase
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.DashboardViewModel
 import com.charnonproject.cooldowntracker.ui.screen.edit.EditTimerViewModel
 import com.charnonproject.cooldowntracker.ui.screen.settings.SettingsViewModel
 import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardViewModel
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.json.Json
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -112,4 +124,33 @@ val appModule = module {
             alarmScheduler = get()
         )
     }
+}
+
+val networkModule = module {
+    single {
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+    }
+
+    single {
+        val jsonConfig = get<Json>()
+        HttpClient(OkHttp) {
+            install(ContentNegotiation) {
+                json(jsonConfig)
+            }
+            install(HttpTimeout) {
+                requestTimeoutMillis = AppRemoteConfig.NETWORK_TIMEOUT_MS
+                connectTimeoutMillis = AppRemoteConfig.NETWORK_TIMEOUT_MS
+                socketTimeoutMillis = AppRemoteConfig.NETWORK_TIMEOUT_MS
+            }
+        }
+    }
+
+    single { AppGuardPreferences(androidContext()) }
+    single { RemoteVersionDataSource(httpClient = get(), json = get()) }
+    single { TelemetryClient(httpClient = get()) }
+    factory { SendTelemetryPingUseCase(guardPreferences = get(), telemetryClient = get()) }
+    factory { CheckAppVersionUseCase(get(), get(), get()) }
 }

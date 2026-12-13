@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2026 CharnonProject. All rights reserved.
- * Project: CooldownTracker
+- Copyright (c) 2026 CharnonProject. All rights reserved.
+- Project: CooldownTracker
  */
 
 package com.charnonproject.cooldowntracker
@@ -26,8 +26,13 @@ import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.domain.model.AppLifecycleState
 import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
+import com.charnonproject.cooldowntracker.domain.usecase.CheckAppVersionUseCase
+import com.charnonproject.cooldowntracker.domain.usecase.SendTelemetryPingUseCase
+import com.charnonproject.cooldowntracker.ui.components.AppBlockedScreen
+import com.charnonproject.cooldowntracker.ui.components.OptionalUpdateDialog
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.DashboardScreen
 import com.charnonproject.cooldowntracker.ui.screen.settings.SettingsScreen
 import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardScreen
@@ -37,6 +42,8 @@ import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
     private val settingsPreferences: AppSettingsPreferences by inject()
+    private val checkAppVersionUseCase: CheckAppVersionUseCase by inject()
+    private val sendTelemetryPingUseCase: SendTelemetryPingUseCase by inject()
     private var openAddSheetTrigger by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,6 +54,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by settingsPreferences.settingsFlow
                 .collectAsState(initial = AppSettings())
+            val lifecycleState by checkAppVersionUseCase
+                .observeLifecycleState()
+                .collectAsState(initial = AppLifecycleState.Active)
             val scope = rememberCoroutineScope()
 
             CooldownTrackerTheme(themeMode = settings.themeMode) {
@@ -56,9 +66,12 @@ class MainActivity : ComponentActivity() {
                 )
                 LaunchedEffect(Unit) {
                     permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    launch { checkAppVersionUseCase.refreshInBackground() }
+                    launch { sendTelemetryPingUseCase.sendIfDue() }
                 }
 
                 var showSettings by remember { mutableStateOf(false) }
+                var bypassForEmergencyExport by remember { mutableStateOf(false) }
 
                 val onModeChange: (AppMode) -> Unit = { newMode ->
                     scope.launch { settingsPreferences.setActiveMode(newMode) }
@@ -76,7 +89,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val currentState = lifecycleState
+                val isBlocked = (currentState is AppLifecycleState.Discontinued ||
+                        currentState is AppLifecycleState.ForceUpdate) && !bypassForEmergencyExport
+
                 when {
+                    isBlocked && currentState is AppLifecycleState.Discontinued -> {
+                        AppBlockedScreen(
+                            isDiscontinued = true,
+                            message = currentState.message,
+                            downloadUrl = null,
+                            hasActiveShift = currentState.hasActiveShift,
+                            onEmergencyExportShift = { bypassForEmergencyExport = true }
+                        )
+                    }
+
+                    isBlocked && currentState is AppLifecycleState.ForceUpdate -> {
+                        AppBlockedScreen(
+                            isDiscontinued = false,
+                            message = currentState.message,
+                            downloadUrl = currentState.downloadUrl,
+                            hasActiveShift = currentState.hasActiveShift,
+                            onEmergencyExportShift = { bypassForEmergencyExport = true }
+                        )
+                    }
+
+                    bypassForEmergencyExport -> {
+                        BackHandler { bypassForEmergencyExport = false }
+                        SurveyDashboardScreen(
+                            onModeChange = { bypassForEmergencyExport = false },
+                            onOpenSettings = { bypassForEmergencyExport = false },
+                            onRequestOverlayPermission = onRequestOverlayPermission
+                        )
+                    }
+
                     showSettings -> {
                         BackHandler { showSettings = false }
                         SettingsScreen(onBack = { showSettings = false })
@@ -99,6 +145,15 @@ class MainActivity : ComponentActivity() {
                             onRequestOverlayPermission = onRequestOverlayPermission
                         )
                     }
+                }
+
+                if (currentState is AppLifecycleState.OptionalUpdate) {
+                    OptionalUpdateDialog(
+                        state = currentState,
+                        onDismissSkip = { skippedCode ->
+                            scope.launch { checkAppVersionUseCase.skipOptionalUpdate(skippedCode) }
+                        }
+                    )
                 }
             }
         }

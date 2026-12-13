@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.0] - 2026-12-12
+### Added
+- **Offline-First Version & EOL Guard**: Checks `version.json` on GitHub in the background and caches status in DataStore (`AppGuardPreferences`) to enforce mandatory updates or end-of-life notices even when offline.
+- **Shift-Safe Emergency Export**: Allows exporting an active Field Survey `.xlsx` shift (`isActive = 1`) from `AppBlockedScreen` before locking the app.
+- **Optional Update Dialog**: Prompts users when a newer release is available with per-version skip support.
+- **Kobweb-Ready Telemetry Client**: Added Ktor (`3.6.2`) + `kotlinx.serialization` client for anonymous daily device compatibility pings (`install_uuid`, app version, Android SDK, device model).
+
+## [1.1.3] - 2026-12-12
+### Fixed
+- **Settings Opacity Slider**: Replaced broken slider state handling in `SettingsScreen` so the Floating Sidebar opacity slider (`30%–100%`) drags smoothly and persists reliably.
+
 ## [1.1.2] - 2026-12-10
 
 ### Changed
