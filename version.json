@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 7,
-  "latestVersionName": "1.2.0",
-  "minSupportedVersionCode": 6,
+  "latestVersionCode": 8,
+  "latestVersionName": "1.3.0",
+  "minSupportedVersionCode": 7,
   "status": "active",
-  "message": "อัปเดต v1.2.0 เพิ่มระบบตรวจสอบเวอร์ชันอัตโนมัติ",
+  "message": "อัปเดต v1.3.0 เพิ่มหน้าต่าง Overlay ดูตาราง 10 คอลัมน์, ปุ่มส่งไฟล์ & จบงาน, แจ้งเตือนเปลี่ยนผลัด และปุ่มพับจอ",
   "downloadUrl": "https://github.com/gitcharnon/CooldownTracker/releases/latest"
 }
