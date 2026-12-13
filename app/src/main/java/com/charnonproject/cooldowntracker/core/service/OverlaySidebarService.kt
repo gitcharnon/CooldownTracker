@@ -22,11 +22,14 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.app.ServiceCompat
 import androidx.core.net.toUri
@@ -41,21 +44,28 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.charnonproject.cooldowntracker.MainActivity
 import com.charnonproject.cooldowntracker.core.alarm.AlarmScheduler
 import com.charnonproject.cooldowntracker.core.notification.NotificationHelper
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
+import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
+import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
 import com.charnonproject.cooldowntracker.domain.model.AppMode
 import com.charnonproject.cooldowntracker.domain.model.AppSettings
 import com.charnonproject.cooldowntracker.domain.model.CooldownTimerModel
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
+import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
 import com.charnonproject.cooldowntracker.domain.model.TimerPresetModel
 import com.charnonproject.cooldowntracker.domain.model.TimerStatus
 import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
+import com.charnonproject.cooldowntracker.domain.usecase.CalculateSurveyTableUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.PauseTimerUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.StartTimerUseCase
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.CooldownSidebarContent
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.SidebarGroupInfo
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.SidebarTimerItem
+import com.charnonproject.cooldowntracker.ui.screen.surveysidebar.SurveyDataViewerOverlay
 import com.charnonproject.cooldowntracker.ui.screen.surveysidebar.SurveySidebarContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +75,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import timber.log.Timber
 import kotlin.math.roundToInt
@@ -79,6 +90,10 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
     private val launchPresetUseCase: LaunchPresetUseCase by inject()
     private val settingsPreferences: AppSettingsPreferences by inject()
     private val surveyRepository: SurveyRepository by inject()
+    private val excelExporter: SurveyExcelExporter by inject()
+    private val excelReader: SurveyExcelReader by inject()
+    private val calculateSurveyTableUseCase: CalculateSurveyTableUseCase by inject()
+    private val isExportingExcel = MutableStateFlow(false)
 
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
@@ -192,12 +207,41 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
             y = 350
         }
 
+        var savedSidebarY = layoutParams.y
+
         fun setOverlayFocusable(focusable: Boolean) {
             val view = composeView ?: return
             layoutParams.flags = if (focusable) {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             } else {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            }
+            windowManager.updateViewLayout(view, layoutParams)
+        }
+
+        fun setDataViewerWindowMode(open: Boolean, side: SidebarSide) {
+            val view = composeView ?: return
+            if (open) {
+                savedSidebarY = layoutParams.y
+                val dm = resources.displayMetrics
+                layoutParams.width = (dm.widthPixels * 0.94f).roundToInt()
+                layoutParams.height = (dm.heightPixels * 0.80f).roundToInt()
+                layoutParams.gravity = Gravity.CENTER
+                layoutParams.x = 0
+                layoutParams.y = 0
+                layoutParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            } else {
+                layoutParams.width = WindowManager.LayoutParams.WRAP_CONTENT
+                layoutParams.height = WindowManager.LayoutParams.WRAP_CONTENT
+                layoutParams.gravity = Gravity.TOP or if (side == SidebarSide.LEFT) {
+                    Gravity.START
+                } else {
+                    Gravity.END
+                }
+                layoutParams.x = 0
+                layoutParams.y = savedSidebarY
+                layoutParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             }
             windowManager.updateViewLayout(view, layoutParams)
@@ -247,14 +291,18 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
                     val settings by settingsPreferences.settingsFlow.collectAsState(initial = AppSettings())
 
-                    LaunchedEffect(settings.sidebarSide) {
+                    LaunchedEffect(settings.sidebarSide, settings.activeMode) {
+                        if (settings.activeMode == AppMode.TRAFFIC_SURVEY) return@LaunchedEffect
                         val targetView = composeView ?: return@LaunchedEffect
+                        layoutParams.width = WindowManager.LayoutParams.WRAP_CONTENT
+                        layoutParams.height = WindowManager.LayoutParams.WRAP_CONTENT
                         layoutParams.gravity =
                             Gravity.TOP or if (settings.sidebarSide == SidebarSide.LEFT) {
                                 Gravity.START
                             } else {
                                 Gravity.END
                             }
+                        layoutParams.y = savedSidebarY
                         windowManager.updateViewLayout(targetView, layoutParams)
                     }
 
@@ -270,59 +318,266 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                                 ?: flowOf(emptyList())
                         }.collectAsState(initial = emptyList())
                         val alertTrigger by surveyAlertTrigger.collectAsState()
+                        val exporting by isExportingExcel.collectAsState()
+                        var isDataViewerOpen by remember { mutableStateOf(false) }
 
-                        SurveySidebarContent(
-                            session = activeSession,
-                            records = surveyRecords,
-                            events = surveyEvents,
-                            sidebarSide = settings.sidebarSide,
-                            collapsedAlpha = settings.sidebarCollapsedAlpha,
-                            alertTrigger = alertTrigger,
-                            onDragY = { deltaY ->
-                                layoutParams.y =
-                                    (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
-                                windowManager.updateViewLayout(this, layoutParams)
-                            },
-                            onToggleInputMode = { isInputMode -> setOverlayFocusable(isInputMode) },
-                            onSaveHourlyGrid = { recordId, p1, p2, p3, v1, v2, v3, remark ->
-                                alertRingtone?.stop()
-                                notificationHelper.dismissSurveyAlert()
-                                serviceScope.launch {
-                                    surveyRepository.recordHourlyGrid(
-                                        recordId, p1, p2, p3, v1, v2, v3, remark
+                        LaunchedEffect(isDataViewerOpen, settings.sidebarSide) {
+                            setDataViewerWindowMode(isDataViewerOpen, settings.sidebarSide)
+                        }
+
+                        val saveHourlyGridAction: (
+                            Long, Int?, Int?, Int?, Int?, Int?, Int?, String?
+                        ) -> Unit = { recordId, p1, p2, p3, v1, v2, v3, remark ->
+                            alertRingtone?.stop()
+                            notificationHelper.dismissSurveyAlert()
+                            serviceScope.launch {
+                                surveyRepository.recordHourlyGrid(
+                                    recordId, p1, p2, p3, v1, v2, v3, remark
+                                )
+                                val nextTarget = surveyRepository.getNextPendingAlarmTarget()
+                                if (nextTarget != null) {
+                                    alarmScheduler.scheduleSurveyRecordAlarm(
+                                        recordId = nextTarget.recordId,
+                                        title = nextTarget.title,
+                                        subtitle = nextTarget.subtitle,
+                                        roleCol = nextTarget.roleCol,
+                                        triggerAtMillis = nextTarget.scheduledEpoch
                                     )
-                                    val nextTarget = surveyRepository.getNextPendingAlarmTarget()
-                                    if (nextTarget != null) {
-                                        alarmScheduler.scheduleSurveyRecordAlarm(
-                                            recordId = nextTarget.recordId,
-                                            title = nextTarget.title,
-                                            subtitle = nextTarget.subtitle,
-                                            roleCol = nextTarget.roleCol,
-                                            triggerAtMillis = nextTarget.scheduledEpoch
+                                } else {
+                                    alarmScheduler.cancelSurveyAlarm()
+                                    val s = activeSession
+                                    val lastRec = surveyRecords.maxByOrNull { it.slotIndex }
+                                    val isFinalNight = lastRec != null &&
+                                            lastRec.dayNumber >= 2 &&
+                                            lastRec.shiftType == SurveyShiftType.NIGHT
+                                    if (s != null && !isFinalNight) {
+                                        notificationHelper.showShiftHandoverAlert(
+                                            siteName = s.siteName,
+                                            shiftLabel = lastRec?.shiftType?.displayName ?: "ผลัด"
                                         )
-                                    } else {
-                                        alarmScheduler.cancelSurveyAlarm()
                                     }
                                 }
-                            },
-                            onToggleRealtimeEvent = { eventType ->
-                                val s = activeSession ?: return@SurveySidebarContent
-                                val dayNum = surveyRecords.firstOrNull { !it.isRecorded }?.dayNumber
-                                    ?: s.dayNumber
-                                serviceScope.launch {
-                                    surveyRepository.toggleRealtimeEvent(s.id, dayNum, eventType)
+                            }
+                        }
+
+                        if (isDataViewerOpen) {
+                            var templateCellMap by remember(activeSession?.templateFileUri) {
+                                mutableStateOf(emptyMap<String, String>())
+                            }
+
+                            LaunchedEffect(activeSession?.templateFileUri) {
+                                val uriStr = activeSession?.templateFileUri ?: return@LaunchedEffect
+                                val fileName = activeSession?.templateFileName ?: "template.xlsx"
+                                val result = withContext(Dispatchers.IO) {
+                                    excelReader.readTemplateInfo(uriStr.toUri(), fileName)
                                 }
-                            },
-                            onAddSpecialEvent = { note ->
-                                val s = activeSession ?: return@SurveySidebarContent
-                                val dayNum = surveyRecords.firstOrNull { !it.isRecorded }?.dayNumber
-                                    ?: s.dayNumber
-                                serviceScope.launch {
-                                    surveyRepository.addSpecialEvent(s.id, dayNum, note)
+                                result.onSuccess { parsed ->
+                                    templateCellMap = parsed.existingCellMap
                                 }
-                            },
-                            onOpenApp = ::openMainApp
-                        )
+                            }
+
+                            val mergedRecords = remember(surveyRecords, templateCellMap) {
+                                mergeRecordsWithTemplateSheet(surveyRecords, templateCellMap)
+                            }
+
+                            val currentTarget = surveyRecords.firstOrNull { !it.isRecorded }
+                                ?: surveyRecords.maxByOrNull { it.slotIndex }
+                            SurveyDataViewerOverlay(
+                                initialDay = currentTarget?.dayNumber ?: activeSession?.dayNumber
+                                ?: 1,
+                                initialShift = currentTarget?.shiftType ?: SurveyShiftType.MORNING,
+                                records = mergedRecords,
+                                events = surveyEvents,
+                                calculateTableUseCase = calculateSurveyTableUseCase,
+                                onSaveHourlyGrid = saveHourlyGridAction,
+                                onUpdateEventLog = { eventId, startEpoch, endEpoch, note ->
+                                    serviceScope.launch {
+                                        surveyRepository.updateEventLog(
+                                            eventId,
+                                            startEpoch,
+                                            endEpoch,
+                                            note
+                                        )
+                                    }
+                                },
+                                onDeleteEventLog = { eventId ->
+                                    serviceScope.launch {
+                                        surveyRepository.deleteEventLog(eventId)
+                                    }
+                                },
+                                onClose = { isDataViewerOpen = false }
+                            )
+                        } else {
+                            SurveySidebarContent(
+                                session = activeSession,
+                                records = surveyRecords,
+                                events = surveyEvents,
+                                sidebarSide = settings.sidebarSide,
+                                collapsedAlpha = settings.sidebarCollapsedAlpha,
+                                alertTrigger = alertTrigger,
+                                isExporting = exporting,
+                                onDragY = { deltaY ->
+                                    layoutParams.y =
+                                        (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
+                                    savedSidebarY = layoutParams.y
+                                    windowManager.updateViewLayout(this, layoutParams)
+                                },
+                                onToggleInputMode = { isInputMode -> setOverlayFocusable(isInputMode) },
+                                onSaveHourlyGrid = saveHourlyGridAction,
+                                onToggleRealtimeEvent = { eventType ->
+                                    val s = activeSession ?: return@SurveySidebarContent
+                                    val dayNum =
+                                        surveyRecords.firstOrNull { !it.isRecorded }?.dayNumber
+                                            ?: s.dayNumber
+                                    serviceScope.launch {
+                                        surveyRepository.toggleRealtimeEvent(
+                                            s.id,
+                                            dayNum,
+                                            eventType
+                                        )
+                                    }
+                                },
+                                onAddSpecialEvent = { note ->
+                                    val s = activeSession ?: return@SurveySidebarContent
+                                    val dayNum =
+                                        surveyRecords.firstOrNull { !it.isRecorded }?.dayNumber
+                                            ?: s.dayNumber
+                                    serviceScope.launch {
+                                        surveyRepository.addSpecialEvent(s.id, dayNum, note)
+                                    }
+                                },
+                                onOpenApp = ::openMainApp,
+                                onOpenDataViewer = { isDataViewerOpen = true },
+                                onOpenExcelFile = {
+                                    val s = activeSession ?: return@SurveySidebarContent
+                                    serviceScope.launch {
+                                        isExportingExcel.value = true
+                                        val res = excelExporter.exportPatchedExcel(
+                                            s,
+                                            surveyRecords,
+                                            surveyEvents
+                                        )
+                                        isExportingExcel.value = false
+                                        res.onSuccess { uri ->
+                                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(
+                                                    uri,
+                                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                                )
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            runCatching { startActivity(viewIntent) }.onFailure {
+                                                Toast.makeText(
+                                                    this@OverlaySidebarService,
+                                                    "ไม่พบแอปเปิดไฟล์ Excel",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                this@OverlaySidebarService,
+                                                "เปิดไฟล์ไม่สำเร็จ: ${err.message}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                onExportAndShareForEnd = {
+                                    val s = activeSession ?: return@SurveySidebarContent
+                                    serviceScope.launch {
+                                        isExportingExcel.value = true
+                                        val finalizedEvents =
+                                            surveyRepository.finalizeOngoingEventsForShiftEnd(s.id)
+                                        val res = excelExporter.exportPatchedExcel(
+                                            s,
+                                            surveyRecords,
+                                            finalizedEvents
+                                        )
+                                        isExportingExcel.value = false
+
+                                        res.onSuccess { uri ->
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type =
+                                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            val chooser =
+                                                Intent.createChooser(sendIntent, "ส่งต่อไฟล์ Excel")
+                                                    .apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                            runCatching { startActivity(chooser) }.onFailure {
+                                                Toast.makeText(
+                                                    this@OverlaySidebarService,
+                                                    "ไม่พบแอปสำหรับส่งต่อไฟล์",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                this@OverlaySidebarService,
+                                                "ส่งออกไฟล์ไม่สำเร็จ: ${err.message}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                onConfirmEndSession = {
+                                    val s = activeSession ?: return@SurveySidebarContent
+                                    serviceScope.launch {
+                                        val finalizedEvents =
+                                            surveyRepository.finalizeOngoingEventsForShiftEnd(s.id)
+                                        excelExporter.saveSessionToArchive(
+                                            s,
+                                            surveyRecords,
+                                            finalizedEvents
+                                        )
+                                            .onSuccess { archive ->
+                                                val prunedPaths =
+                                                    surveyRepository.saveArchiveRecord(
+                                                        archive,
+                                                        maxKeepCount = 30
+                                                    )
+                                                excelExporter.deleteArchiveFiles(prunedPaths)
+                                            }
+                                        surveyRepository.endActiveSession()
+                                        surveyRepository.pruneOldInactiveSessions(keepLastCount = 15)
+                                        alarmScheduler.cancelSurveyAlarm()
+                                        notificationHelper.dismissShiftHandoverAlert()
+                                        Toast.makeText(
+                                            this@OverlaySidebarService,
+                                            "จบงานและสำรองไฟล์เข้าคลังเรียบร้อย",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                onAppendOvertime = { isHalfHour ->
+                                    val s = activeSession ?: return@SurveySidebarContent
+                                    serviceScope.launch {
+                                        surveyRepository.appendOvertimeSlot(s.id, isHalfHour)
+                                        notificationHelper.dismissShiftHandoverAlert()
+                                        val nextTarget =
+                                            surveyRepository.getNextPendingAlarmTarget()
+                                        if (nextTarget != null) {
+                                            alarmScheduler.scheduleSurveyRecordAlarm(
+                                                recordId = nextTarget.recordId,
+                                                title = nextTarget.title,
+                                                subtitle = nextTarget.subtitle,
+                                                roleCol = nextTarget.roleCol,
+                                                triggerAtMillis = nextTarget.scheduledEpoch
+                                            )
+                                        }
+                                        val label = if (isHalfHour) "+30 นาที" else "+1 ชม."
+                                        Toast.makeText(
+                                            this@OverlaySidebarService,
+                                            "เพิ่มรอบต่อเวลา $label แล้ว",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
                     } else {
                         CooldownSidebarContent(
                             groups = groupInfos,
@@ -332,6 +587,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                             onDragY = { deltaY ->
                                 layoutParams.y =
                                     (layoutParams.y + deltaY.roundToInt()).coerceAtLeast(100)
+                                savedSidebarY = layoutParams.y
                                 windowManager.updateViewLayout(this, layoutParams)
                             },
                             onToggleInputMode = { isInputMode -> setOverlayFocusable(isInputMode) },
@@ -469,4 +725,58 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
             context.stopService(Intent(context, OverlaySidebarService::class.java))
         }
     }
+}
+
+private fun mergeRecordsWithTemplateSheet(
+    activeRecords: List<SurveyRecordModel>,
+    cellMap: Map<String, String>
+): List<SurveyRecordModel> {
+    if (cellMap.isEmpty()) return activeRecords
+
+    val activeByKey = activeRecords
+        .filter { !it.isExtraHalfHour }
+        .associateBy { Triple(it.dayNumber, it.shiftType, it.hourIndex) }
+
+    val merged = activeRecords.toMutableList()
+
+    for (day in 1..2) {
+        for (shift in SurveyShiftType.entries) {
+            for (hour in 1..8) {
+                val key = Triple(day, shift, hour)
+                if (activeByKey.containsKey(key)) continue
+
+                val cells = SurveyCellMapper.mapHourlyRowCells(day, shift, hour)
+                val p1 = cellMap[cells.peopleCol1Cell]?.toDoubleOrNull()?.toInt()
+                val p2 = cellMap[cells.peopleCol2Cell]?.toDoubleOrNull()?.toInt()
+                val p3 = cellMap[cells.peopleCol3Cell]?.toDoubleOrNull()?.toInt()
+                val v1 = cellMap[cells.vehicleCol1Cell]?.toDoubleOrNull()?.toInt()
+                val v2 = cellMap[cells.vehicleCol2Cell]?.toDoubleOrNull()?.toInt()
+                val v3 = cellMap[cells.vehicleCol3Cell]?.toDoubleOrNull()?.toInt()
+                val remark = cellMap[cells.remarkCell]?.trim()?.takeIf { it.isNotEmpty() }
+
+                if (p1 != null || p2 != null || p3 != null || v1 != null || v2 != null || v3 != null || remark != null) {
+                    merged.add(
+                        SurveyRecordModel(
+                            id = -1L,
+                            sessionId = 0L,
+                            slotIndex = -1,
+                            dayNumber = day,
+                            shiftType = shift,
+                            hourIndex = hour,
+                            scheduledEpoch = 0L,
+                            peopleCol1 = p1,
+                            peopleCol2 = p2,
+                            peopleCol3 = p3,
+                            vehicleCol1 = v1,
+                            vehicleCol2 = v2,
+                            vehicleCol3 = v3,
+                            remark = remark,
+                            isRecorded = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+    return merged
 }

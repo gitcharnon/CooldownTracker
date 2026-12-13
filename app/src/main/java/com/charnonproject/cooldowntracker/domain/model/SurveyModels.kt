@@ -105,3 +105,36 @@ data class SurveyEventLogModel(
 ) {
     val isOngoing: Boolean get() = endEpoch == null && eventType.isToggle
 }
+
+data class SurveyTableRowModel(
+    val recordId: Long?,
+    val hourIndex: Int, // 1..8
+    val peopleCol1: Int?,
+    val peopleCol2: Int?,
+    val peopleCol3: Int?,
+    val peopleHourlyDelta: Int,
+    val vehicleCol1: Int?,
+    val vehicleCol2: Int?,
+    val vehicleCol3: Int?,
+    val vehicleHourlyDelta: Int,
+    val remark: String,
+    val isRecorded: Boolean
+)
+
+data class SurveyShiftTotalsModel(
+    val peopleCol1: Int,
+    val peopleCol2: Int,
+    val peopleCol3: Int,
+    val peopleAll: Int,
+    val vehicleCol1: Int,
+    val vehicleCol2: Int,
+    val vehicleCol3: Int,
+    val vehicleAll: Int
+)
+
+data class SurveyShiftTableModel(
+    val dayNumber: Int,
+    val shiftType: SurveyShiftType,
+    val rows: List<SurveyTableRowModel>,
+    val totals: SurveyShiftTotalsModel
+)

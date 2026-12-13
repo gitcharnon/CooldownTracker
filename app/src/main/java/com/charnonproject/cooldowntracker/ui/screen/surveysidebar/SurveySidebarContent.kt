@@ -38,7 +38,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,6 +70,7 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
 import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
 import com.charnonproject.cooldowntracker.ui.screen.ocr.ScreenCaptureActivity
 import com.charnonproject.cooldowntracker.ui.theme.CyberColors
@@ -100,11 +100,18 @@ fun SurveySidebarContent(
     ) -> Unit,
     onToggleRealtimeEvent: (SurveyEventType) -> Unit,
     onAddSpecialEvent: (String) -> Unit,
-    onOpenApp: () -> Unit
+    onOpenApp: () -> Unit,
+    isExporting: Boolean = false,
+    onOpenDataViewer: () -> Unit,
+    onOpenExcelFile: () -> Unit,
+    onExportAndShareForEnd: () -> Unit,
+    onConfirmEndSession: () -> Unit,
+    onAppendOvertime: (isHalfHour: Boolean) -> Unit
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var isQuickLogMode by remember { mutableStateOf(false) }
     var isSpecialNoteMode by remember { mutableStateOf(false) }
+    var isConfirmEndMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(alertTrigger) {
         if (alertTrigger > 0L) {
@@ -143,6 +150,7 @@ fun SurveySidebarContent(
         val isDue = remaining == 0L
         val hasOngoingEvent = ongoingByType.isNotEmpty()
         val handleColor = when {
+            isConfirmEndMode -> CyberColors.Amber
             isDue -> CyberColors.Amber
             hasOngoingEvent -> Color(0xFFB45309)
             session != null -> CyberColors.TealDark
@@ -150,6 +158,7 @@ fun SurveySidebarContent(
         }
         val timerText = when {
             session == null -> "📊"
+            isConfirmEndMode -> "🏁 จบงาน?"
             isDue -> "🔔 ลงยอด"
             remaining != null -> {
                 if (remaining < 60_000L) {
@@ -214,32 +223,38 @@ fun SurveySidebarContent(
         tonalElevation = 8.dp,
         modifier = Modifier
             .width(304.dp)
-            .heightIn(max = 520.dp)
+            .heightIn(max = 560.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
+                // ปุ่มเปิดแอปหลัก (สไตล์โปร่งแสงขอบเรืองแสง)
+                Surface(
                     onClick = {
+                        isConfirmEndMode = false
                         isQuickLogMode = false
                         isSpecialNoteMode = false
                         isExpanded = false
                         onOpenApp()
                     },
-                    modifier = Modifier.size(30.dp)
+                    shape = RoundedCornerShape(8.dp),
+                    color = CyberColors.Teal.copy(alpha = 0.28f),
+                    border = BorderStroke(1.dp, CyberColors.Neon.copy(alpha = 0.65f)),
+                    modifier = Modifier.size(28.dp)
                 ) {
-                    Text(
-                        "⛶",
-                        color = CyberColors.Neon,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "⛶",
+                            color = CyberColors.Neon,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
-
-                Spacer(Modifier.width(4.dp))
 
                 Text(
                     text = when {
@@ -256,20 +271,27 @@ fun SurveySidebarContent(
                     modifier = Modifier.weight(1f)
                 )
 
-                IconButton(
+                // ปุ่มย่อแถบ (เข้าชุดกัน)
+                Surface(
                     onClick = {
+                        isConfirmEndMode = false
                         isQuickLogMode = false
                         isSpecialNoteMode = false
                         isExpanded = false
                     },
-                    modifier = Modifier.size(30.dp)
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier.size(28.dp)
                 ) {
-                    Text(
-                        "−",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "−",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -328,7 +350,7 @@ fun SurveySidebarContent(
 
                 else -> {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
                         // ก. การ์ดรอบถัดไป + ปุ่มลงยอดด่วน
@@ -403,15 +425,229 @@ fun SurveySidebarContent(
                                 }
                             }
                         } else {
-                            Text(
-                                text = "✓ ลงยอดครบทุกชั่วโมงในผลัดแล้ว",
-                                color = CyberColors.Neon,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
+                            // ลงยอดครบทุกชั่วโมงแล้ว -> แสดงแบนเนอร์เปลี่ยนผลัด (ยกเว้นผลัดดึกวันสุดท้าย) + ปุ่มจบงาน
+                            val lastRecord =
+                                remember(records) { records.maxByOrNull { it.slotIndex } }
+                            val isFinalClosingShift = lastRecord != null &&
+                                    lastRecord.dayNumber >= 2 &&
+                                    lastRecord.shiftType == SurveyShiftType.NIGHT
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isFinalClosingShift) {
+                                    CyberColors.Teal.copy(alpha = 0.2f)
+                                } else {
+                                    CyberColors.Amber.copy(alpha = 0.18f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isFinalClosingShift) CyberColors.Neon else CyberColors.Amber
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isFinalClosingShift) {
+                                            "✓ ลงยอดครบผลัดดึกวันสุดท้ายแล้ว พร้อมจบงาน"
+                                        } else {
+                                            "🔄 ลงยอดครบผลัดแล้ว — แจ้งเปลี่ยนผลัด / ส่งต่อไฟล์"
+                                        },
+                                        color = if (isFinalClosingShift) CyberColors.Neon else CyberColors.Amber,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    if (isConfirmEndMode) {
+                                        Text(
+                                            text = "ส่งไฟล์เรียบร้อยแล้ว จบงานและสำรองไฟล์เข้าคลังเลยไหม?",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { isConfirmEndMode = false },
+                                                contentPadding = PaddingValues(vertical = 4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "ยกเลิก",
+                                                    color = CyberColors.HudMutedText,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    isConfirmEndMode = false
+                                                    isExpanded = false
+                                                    onConfirmEndSession()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(
+                                                        0xFFB91C1C
+                                                    )
+                                                ),
+                                                contentPadding = PaddingValues(vertical = 4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "🏁 จบงานเลย",
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        // ปุ่ม ดูไฟล์
+                                        OutlinedButton(
+                                            onClick = {
+                                                isExpanded = false
+                                                onOpenExcelFile()
+                                            },
+                                            enabled = !isExporting,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                CyberColors.Neon.copy(alpha = 0.7f)
+                                            ),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(vertical = 6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                if (isExporting) "กำลังสร้างไฟล์..." else "📄 ดูไฟล์ Excel",
+                                                color = CyberColors.Neon,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+
+                                        // ปุ่ม ส่งต่อไฟล์ & จบงาน (กดรอบแรกส่งไฟล์ทันที แล้วย่อแถบรอถามจบงาน)
+                                        Button(
+                                            onClick = {
+                                                isConfirmEndMode = true
+                                                isExpanded = false
+                                                onExportAndShareForEnd()
+                                            },
+                                            enabled = !isExporting,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(
+                                                    0xFF991B1B
+                                                )
+                                            ),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(vertical = 6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                "📤 ส่งต่อไฟล์ & จบงาน",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+
+                                        // Label + ปุ่มต่อเวลาทำงาน
+                                        Text(
+                                            text = "⏱️ ต่อเวลาทำงาน (เพื่อนร่วมงานมาสาย)",
+                                            color = CyberColors.HudMutedText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { onAppendOvertime(true) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(vertical = 4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "+30 นาที",
+                                                    color = Color.White,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onAppendOvertime(false) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(vertical = 4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "+1 ชม.",
+                                                    color = Color.White,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        // ข. ปุ่ม Toggle เหตุการณ์เรียลไทม์ (แถว 48–53)
+// ปุ่ม "ดูข้อมูล" พร้อมปุ่มลูกศร ‹ หน้าไอคอน
+                        Surface(
+                            onClick = {
+                                isQuickLogMode = false
+                                isSpecialNoteMode = false
+                                isConfirmEndMode = false
+                                onOpenDataViewer()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = CyberColors.TealDark.copy(alpha = 0.78f),
+                            border = BorderStroke(1.2.dp, CyberColors.Neon.copy(alpha = 0.8f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = CyberColors.Neon.copy(alpha = 0.18f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        CyberColors.Neon.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "‹",
+                                            color = CyberColors.Neon,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                                Text(text = "📊", fontSize = 18.sp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "ดูตารางข้อมูล & เหตุการณ์",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "เช็กยอดรายชม. · ผลรวม · แก้ไข",
+                                        color = CyberColors.Neon,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        // ข. ปุ่ม Toggle เหตุการณ์เรียลไทม์ (3 คอลัมน์ × 2 แถว เห็นครบไม่ต้องเลื่อน)
                         Text(
                             text = "เหตุการณ์เรียลไทม์ (แตะเปิด / แตะปิด)",
                             color = CyberColors.HudMutedText,
@@ -419,76 +655,80 @@ fun SurveySidebarContent(
                         )
 
                         val toggleTypes = SurveyEventType.entries.filter { it.isToggle }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            toggleTypes.chunked(2).forEach { rowItems ->
+                        val allItems: List<SurveyEventType?> =
+                            toggleTypes + null // null = ปุ่ม ⚡ พิเศษ
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            allItems.chunked(3).forEach { rowItems ->
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     rowItems.forEach { type ->
-                                        val activeLog = ongoingByType[type]
-                                        val isOn = activeLog != null
-                                        Surface(
-                                            onClick = { onToggleRealtimeEvent(type) },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isOn) CyberColors.Amber.copy(alpha = 0.28f) else CyberColors.HudSurface,
-                                            border = BorderStroke(
-                                                width = 1.dp,
-                                                color = if (isOn) CyberColors.Amber else Color.White.copy(
-                                                    alpha = 0.14f
-                                                )
-                                            ),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(
-                                                    horizontal = 8.dp,
-                                                    vertical = 7.dp
-                                                ),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Text(
-                                                    text = "${type.emoji} ${type.label}",
-                                                    color = if (isOn) CyberColors.Amber else Color.White,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1
-                                                )
-                                                if (isOn) {
-                                                    Text(
-                                                        text = "${timeFmt.format(Date(activeLog.startEpoch))}...",
-                                                        color = Color.White,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontSize = 10.sp
+                                        if (type != null) {
+                                            val activeLog = ongoingByType[type]
+                                            val isOn = activeLog != null
+                                            Surface(
+                                                onClick = { onToggleRealtimeEvent(type) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isOn) CyberColors.Amber.copy(alpha = 0.28f) else CyberColors.HudSurface,
+                                                border = BorderStroke(
+                                                    width = 1.dp,
+                                                    color = if (isOn) CyberColors.Amber else Color.White.copy(
+                                                        alpha = 0.14f
                                                     )
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 4.dp,
+                                                        vertical = 6.dp
+                                                    ),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = "${type.emoji} ${type.label}",
+                                                        color = if (isOn) CyberColors.Amber else Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (isOn) {
+                                                        Text(
+                                                            text = "${timeFmt.format(Date(activeLog.startEpoch))}...",
+                                                            color = Color.White,
+                                                            fontSize = 9.sp
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                    }
-                                    if (rowItems.size == 1) {
-                                        Surface(
-                                            onClick = { isSpecialNoteMode = true },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = CyberColors.HudSurface,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                CyberColors.Neon.copy(alpha = 0.35f)
-                                            ),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(
-                                                    horizontal = 8.dp,
-                                                    vertical = 7.dp
+                                        } else {
+                                            Surface(
+                                                onClick = { isSpecialNoteMode = true },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = CyberColors.HudSurface,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    CyberColors.Neon.copy(alpha = 0.35f)
                                                 ),
-                                                contentAlignment = Alignment.Center
+                                                modifier = Modifier.weight(1f)
                                             ) {
-                                                Text(
-                                                    text = "⚡ พิเศษ",
-                                                    color = CyberColors.Neon,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Medium
-                                                )
+                                                Box(
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 4.dp,
+                                                        vertical = 6.dp
+                                                    ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "⚡ พิเศษ",
+                                                        color = CyberColors.Neon,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -621,7 +861,8 @@ private fun SidebarQuickGridForm(
         OutlinedButton(
             onClick = {
                 if (shareText == null) {
-                    Toast.makeText(context, "กรุณากรอกหรือแคปตัวเลขก่อนส่ง", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "กรุณากรอกหรือแคปตัวเลขก่อนส่ง", Toast.LENGTH_SHORT)
+                        .show()
                 } else {
                     shareNumbersToFriend(context, shareText)
                     onSharedCollapse()
@@ -714,7 +955,8 @@ private fun shareNumbersToFriend(context: Context, text: String) {
     runCatching {
         context.startActivity(chooser)
     }.onFailure {
-        Toast.makeText(context, "ไม่พบแอปสำหรับแชร์ (คัดลอกข้อความไว้แล้ว)", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "ไม่พบแอปสำหรับแชร์ (คัดลอกข้อความไว้แล้ว)", Toast.LENGTH_SHORT)
+            .show()
     }
 }
 

@@ -197,6 +197,38 @@ class NotificationHelper(private val context: Context) {
         notificationManager.cancel(SURVEY_ALERT_NOTIFICATION_ID)
     }
 
+    fun showShiftHandoverAlert(siteName: String, shiftLabel: String) {
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            SHIFT_HANDOVER_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERT_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("🔄 ลงยอดครบ $shiftLabel แล้ว · $siteName")
+            .setContentText("แจ้งเพื่อนเปลี่ยนผลัด / ส่งต่อไฟล์ หรือกดต่อเวลา (+30น.) บนแถบลอยหากอยู่ต่อ")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "แจ้งเพื่อนเปลี่ยนผลัด / ส่งต่อไฟล์ หรือกดต่อเวลา (+30น.) บนแถบลอยหากอยู่ต่อ"
+                )
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent)
+            .build()
+
+        notificationManager.notify(SHIFT_HANDOVER_NOTIFICATION_ID, notification)
+    }
+
+    fun dismissShiftHandoverAlert() {
+        notificationManager.cancel(SHIFT_HANDOVER_NOTIFICATION_ID)
+    }
+
     companion object {
         const val CHANNEL_ONGOING_ID = "cooldown_ongoing_channel"
         const val CHANNEL_ALERT_ID = "cooldown_alert_channel_v2"
@@ -204,5 +236,6 @@ class NotificationHelper(private val context: Context) {
         private const val ALERT_NOTIFICATION_BASE_ID = 2000
         const val SIDEBAR_NOTIFICATION_ID = 1002
         private const val SURVEY_ALERT_NOTIFICATION_ID = 3001
+        private const val SHIFT_HANDOVER_NOTIFICATION_ID = 3002
     }
 }

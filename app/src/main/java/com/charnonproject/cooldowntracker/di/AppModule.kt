@@ -25,6 +25,7 @@ import com.charnonproject.cooldowntracker.data.repository.SurveyRepositoryImpl
 import com.charnonproject.cooldowntracker.data.repository.TimerRepositoryImpl
 import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
 import com.charnonproject.cooldowntracker.domain.repository.TimerRepository
+import com.charnonproject.cooldowntracker.domain.usecase.CalculateSurveyTableUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.CheckAppVersionUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.HandleTimerExpiredUseCase
 import com.charnonproject.cooldowntracker.domain.usecase.LaunchPresetUseCase
@@ -101,6 +102,7 @@ val appModule = module {
     factory { ResetTimerUseCase(repository = get(), alarmScheduler = get()) }
     factory { LaunchPresetUseCase(repository = get(), alarmScheduler = get()) }
     factory { HandleTimerExpiredUseCase(repository = get(), alarmScheduler = get()) }
+    factory { CalculateSurveyTableUseCase() }
 
     // 5. MVI ViewModels
     viewModel {

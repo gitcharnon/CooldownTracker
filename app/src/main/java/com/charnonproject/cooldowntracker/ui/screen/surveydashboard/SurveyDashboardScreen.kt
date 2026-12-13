@@ -5,6 +5,7 @@
 
 package com.charnonproject.cooldowntracker.ui.screen.surveydashboard
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -234,6 +236,38 @@ fun SurveyDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
+                        if (state.isSidebarEnabled) {
+                            FilledTonalButton(
+                                onClick = {
+                                    Toast.makeText(
+                                        context,
+                                        "พับจอแล้ว · ใช้ต่อผ่านแถบลอยข้างจอ",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    (context as? Activity)?.moveTaskToBack(true)
+                                },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = CyberColors.Teal.copy(alpha = 0.18f),
+                                    contentColor = CyberColors.Teal
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(width = 86.dp, height = 36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloseFullscreen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "พับจอ",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         FilledTonalIconToggleButton(
                             checked = state.isSidebarEnabled,
                             onCheckedChange = {
@@ -789,9 +823,13 @@ private fun ActiveShiftView(
                                     )
                                 }
                             }
-                            grouped.forEach { (type, list) ->
+                            grouped.forEach { [type, list] ->
                                 Text(
-                                    text = "${type.emoji} ${type.label}: ${SurveyCellMapper.formatEventCellValue(list)}",
+                                    text = "${type.emoji} ${type.label}: ${
+                                        SurveyCellMapper.formatEventCellValue(
+                                            list
+                                        )
+                                    }",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1290,7 +1328,8 @@ private fun EditSingleEventDialog(
                 onClick = {
                     if (isNoteOnly) {
                         if (noteText.isBlank()) {
-                            Toast.makeText(context, "กรุณากรอกรายละเอียด", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "กรุณากรอกรายละเอียด", Toast.LENGTH_SHORT)
+                                .show()
                             return@Button
                         }
                         onSave(0L, 0L, noteText.trim())

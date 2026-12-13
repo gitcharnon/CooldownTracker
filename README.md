@@ -3,17 +3,17 @@
 แอปพลิเคชัน Android แบบ **Offline-First** พัฒนาด้วย Kotlin และ Jetpack Compose รองรับการทำงาน 2 โหมดในแอปเดียว:
 
 1. **Cooldown Tracker Mode** — จับเวลานับถอยหลังหลายรายการพร้อมกัน แยกกลุ่มสี แม่แบบด่วน (1-Tap Preset) แถบลอยข้างจอ (Floating Sidebar) และแจ้งเตือนตรงเวลาด้วยเสียงที่เลือกเองได้จากเครื่อง
-2. **Field Survey & Excel Logger Mode** — ระบบช่วยบันทึกยอดนับคน/รถรายชั่วโมงหน้างาน อ่านเลขด้วย Offline OCR (ML Kit), ส่งตัวเลขด่วนให้เพื่อนผ่าน Overlay, จัดการเหตุการณ์เรียลไทม์ข้ามผลัด, คลังสำรองใบรายงานอัตโนมัติ และนำเข้า/สร้าง/ส่งออกไฟล์ `.xlsx` โดยรักษาสูตรและสไตล์ต้นฉบับครบถ้วน
+2. **Field Survey & Excel Logger Mode** — ระบบช่วยบันทึกยอดนับคน/รถรายชั่วโมงหน้างาน อ่านเลขด้วย Offline OCR (ML Kit), **หน้าต่าง Overlay ดูตาราง 10 คอลัมน์พร้อมคำนวณผลต่างรายชั่วโมงและแถวรวม**, ส่งตัวเลข/ส่งต่อไฟล์และจบงานผ่านแถบลอย, แจ้งเตือนเปลี่ยนผลัด, จัดการเหตุการณ์เรียลไทม์, คลังสำรองใบรายงานอัตโนมัติ และนำเข้า/สร้าง/ส่งออกไฟล์ `.xlsx` โดยรักษาสูตรและสไตล์ต้นฉบับครบถ้วน
 
 ## Tech Stack
 - **Language & UI:** Kotlin, Jetpack Compose (Material 3)
 - **Architecture:** MVI + Clean Architecture, Koin DI
-- **Local Storage:** SQLDelight, Jetpack DataStore
+- **Local Storage & Networking:** SQLDelight, Jetpack DataStore, Ktor Client (Offline-First Version Guard)
 - **On-Device Capabilities:** ML Kit Text Recognition (Offline), AlarmManager, Foreground Service, Glance Widget
-- **Testing:** JUnit 4 (32 JVM Unit Tests)
+- **Testing:** JUnit 4 (JVM Unit Tests)
 
 ## Version
-- Current Release: **v1.1.1** (`minSdk 33` / Android 13+)
+- Current Release: **v1.3.0** (`minSdk 33` / Android 13+)
 
 ## Copyright
 Copyright © 2026 CharnonProject. All rights reserved.  
