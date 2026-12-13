@@ -13,8 +13,11 @@ import com.charnonproject.cooldowntracker.data.excel.SurveyExcelExporter
 import com.charnonproject.cooldowntracker.data.excel.SurveyExcelReader
 import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
+import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
 import com.charnonproject.cooldowntracker.domain.repository.SurveyRepository
+import com.charnonproject.cooldowntracker.domain.usecase.CalculateSurveyTableUseCase
 import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashboardContract.Effect.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -34,7 +37,8 @@ class SurveyDashboardViewModel(
     private val settingsPreferences: AppSettingsPreferences,
     private val excelExporter: SurveyExcelExporter,
     private val excelReader: SurveyExcelReader,
-    private val alarmScheduler: AlarmScheduler
+    private val alarmScheduler: AlarmScheduler,
+    private val calculateSurveyTableUseCase: CalculateSurveyTableUseCase
 ) : ViewModel() {
 
     private val isExporting = MutableStateFlow(false)
@@ -57,7 +61,8 @@ class SurveyDashboardViewModel(
         settingsPreferences.isSidebarEnabled,
         isExporting,
         repository.observeArchives()
-    ) { (session, records, events), sidebarEnabled, exporting, archives ->
+    ) { [session, records, events], sidebarEnabled, exporting, archives ->
+        val telemetry = computeDashboardTelemetry(records)
         SurveyDashboardContract.State(
             isLoading = false,
             isExporting = exporting,
@@ -65,7 +70,11 @@ class SurveyDashboardViewModel(
             records = records,
             events = events,
             archives = archives,
-            isSidebarEnabled = sidebarEnabled
+            isSidebarEnabled = sidebarEnabled,
+            shiftPeopleTotal = telemetry.shiftPeopleTotal,
+            shiftVehicleTotal = telemetry.shiftVehicleTotal,
+            anomalyCount = telemetry.anomalyCount,
+            rowMetricsByRecordId = telemetry.rowMetricsByRecordId
         )
     }.stateIn(
         scope = viewModelScope,
@@ -312,7 +321,7 @@ class SurveyDashboardViewModel(
         viewModelScope.launch {
             settingsPreferences.addWorkerProfileToHistory(intent.workerName, intent.deviceCode)
 
-            val (timeRange, rawRecords) = SurveyCellMapper.generateShiftRecords(
+            val [timeRange, rawRecords] = SurveyCellMapper.generateShiftRecords(
                 dayNumber = intent.dayNumber,
                 startHour = intent.startHour,
                 startMinute = intent.startMinute,
@@ -414,5 +423,76 @@ class SurveyDashboardViewModel(
         } else {
             alarmScheduler.cancelSurveyAlarm()
         }
+    }
+
+    private data class DashboardTelemetry(
+        val shiftPeopleTotal: Int = 0,
+        val shiftVehicleTotal: Int = 0,
+        val anomalyCount: Int = 0,
+        val rowMetricsByRecordId: Map<Long, HourlyCardMetrics> = emptyMap()
+    )
+
+    private fun computeDashboardTelemetry(records: List<SurveyRecordModel>): DashboardTelemetry {
+        if (records.isEmpty()) return DashboardTelemetry()
+
+        val shiftKeys = records
+            .map { it.dayNumber to it.shiftType }
+            .distinct()
+
+        var totalPeople = 0
+        var totalVehicle = 0
+        val rawMetrics = mutableMapOf<Long, HourlyCardMetrics>()
+
+        shiftKeys.forEach { [dayNumber, shiftType] ->
+            val table = calculateSurveyTableUseCase(dayNumber, shiftType, records)
+            totalPeople += table.totals.peopleAll
+            totalVehicle += table.totals.vehicleAll
+
+            table.rows.forEach { row ->
+                val recordId = row.recordId ?: return@forEach
+                val isAfternoonReset =
+                    shiftType == SurveyShiftType.AFTERNOON && row.hourIndex == 5
+                val hasAnomaly =
+                    row.isRecorded && (row.peopleHourlyDelta < 0 || row.vehicleHourlyDelta < 0)
+
+                rawMetrics[recordId] = HourlyCardMetrics(
+                    peopleHourlyDelta = row.peopleHourlyDelta,
+                    vehicleHourlyDelta = row.vehicleHourlyDelta,
+                    hasNegativeAnomaly = hasAnomaly,
+                    isAfternoonCol1Reset = isAfternoonReset
+                )
+            }
+        }
+
+        val recordedIds = records.filter { it.isRecorded }.map { it.id }.toSet()
+        val peakPeople = rawMetrics
+            .filterKeys { it in recordedIds }
+            .values
+            .maxOfOrNull { it.peopleHourlyDelta.coerceAtLeast(0) } ?: 0
+        val peakVehicle = rawMetrics
+            .filterKeys { it in recordedIds }
+            .values
+            .maxOfOrNull { it.vehicleHourlyDelta.coerceAtLeast(0) } ?: 0
+
+        val finalMetrics = rawMetrics.mapValues { [recordId, metric] ->
+            val isRecorded = recordId in recordedIds
+            metric.copy(
+                peoplePeakRatio = if (isRecorded && peakPeople > 0) {
+                    (metric.peopleHourlyDelta.coerceAtLeast(0).toFloat() / peakPeople.toFloat())
+                        .coerceIn(0f, 1f)
+                } else 0f,
+                vehiclePeakRatio = if (isRecorded && peakVehicle > 0) {
+                    (metric.vehicleHourlyDelta.coerceAtLeast(0).toFloat() / peakVehicle.toFloat())
+                        .coerceIn(0f, 1f)
+                } else 0f
+            )
+        }
+
+        return DashboardTelemetry(
+            shiftPeopleTotal = totalPeople,
+            shiftVehicleTotal = totalVehicle,
+            anomalyCount = finalMetrics.values.count { it.hasNegativeAnomaly },
+            rowMetricsByRecordId = finalMetrics
+        )
     }
 }

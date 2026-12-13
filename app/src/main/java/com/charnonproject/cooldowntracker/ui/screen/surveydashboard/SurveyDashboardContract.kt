@@ -12,6 +12,15 @@ import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
 import com.charnonproject.cooldowntracker.domain.repository.SurveyArchiveModel
 
+data class HourlyCardMetrics(
+    val peopleHourlyDelta: Int = 0,
+    val vehicleHourlyDelta: Int = 0,
+    val hasNegativeAnomaly: Boolean = false,
+    val isAfternoonCol1Reset: Boolean = false,
+    val peoplePeakRatio: Float = 0f,
+    val vehiclePeakRatio: Float = 0f
+)
+
 object SurveyDashboardContract {
 
     data class State(
@@ -21,7 +30,11 @@ object SurveyDashboardContract {
         val records: List<SurveyRecordModel> = emptyList(),
         val events: List<SurveyEventLogModel> = emptyList(),
         val archives: List<SurveyArchiveModel> = emptyList(),
-        val isSidebarEnabled: Boolean = false
+        val isSidebarEnabled: Boolean = false,
+        val shiftPeopleTotal: Int = 0,
+        val shiftVehicleTotal: Int = 0,
+        val anomalyCount: Int = 0,
+        val rowMetricsByRecordId: Map<Long, HourlyCardMetrics> = emptyMap()
     ) {
         val nextPendingRecord: SurveyRecordModel?
             get() = records.firstOrNull { !it.isRecorded }

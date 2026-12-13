@@ -17,49 +17,30 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberSliderState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -68,9 +49,9 @@ import com.charnonproject.cooldowntracker.BuildConfig
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
 import com.charnonproject.cooldowntracker.domain.model.AppThemeMode
 import com.charnonproject.cooldowntracker.domain.model.SidebarSide
+import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -84,7 +65,6 @@ fun SettingsScreen(
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasExactAlarmPermission by remember { mutableStateOf(checkExactAlarmPermission(context)) }
     var isIgnoringBattery by remember { mutableStateOf(checkBatteryOptimization(context)) }
-    var showClearArchivesConfirm by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasOverlayPermission = Settings.canDrawOverlays(context)
@@ -150,10 +130,39 @@ fun SettingsScreen(
         }
     }
 
+    val grantedCount = listOf(
+        hasOverlayPermission,
+        hasExactAlarmPermission,
+        isIgnoringBattery
+    ).count { it }
+    val allPermissionsReady = grantedCount == 3
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("ตั้งค่า", fontWeight = FontWeight.Bold) },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("ตั้งค่าระบบ", fontWeight = FontWeight.ExtraBold)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = CyberColors.Teal.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = CyberColors.Teal,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
@@ -167,98 +176,179 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // หมวด 0: รูปแบบสีและธีม (Appearance)
-            SettingsSectionTitle("รูปแบบการแสดงผล (Theme)")
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("โหมดสีของแอป", style = MaterialTheme.typography.titleSmall)
-                    val themeOptions = listOf(
-                        AppThemeMode.SYSTEM to "ตามระบบ",
-                        AppThemeMode.LIGHT to "สว่าง",
-                        AppThemeMode.DARK to "มืด"
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        themeOptions.forEach { (mode, label) ->
-                            FilterChip(
-                                selected = state.settings.themeMode == mode,
-                                onClick = {
-                                    viewModel.onIntent(SettingsContract.Intent.ChangeThemeMode(mode))
-                                },
-                                label = { Text(label) }
+            // ====================================================================
+            // 1. SYSTEM HEALTH HUD (ยกขึ้นมาบนสุดเพื่อให้เช็กความพร้อมเครื่องทันที)
+            // ====================================================================
+            TacticalSectionHeader(
+                title = "สถานะสิทธิ์ระบบ",
+                tag = if (allPermissionsReady) "READY 3/3" else "ACTION $grantedCount/3",
+                tagColor = if (allPermissionsReady) CyberColors.Teal else CyberColors.Amber
+            )
+            TacticalSettingsCard(
+                accentColor = if (allPermissionsReady) CyberColors.Teal else CyberColors.Amber
+            ) {
+                PermissionStatusRow(
+                    title = "แสดงทับแอปอื่น (Overlay)",
+                    subtitle = "จำเป็นสำหรับแถบลอยและป๊อปอัปลงยอด",
+                    isGranted = hasOverlayPermission,
+                    onOpenSettings = { openOverlaySettings(context) }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                PermissionStatusRow(
+                    title = "ตั้งปลุกตรงเวลาเป๊ะ (Exact Alarm)",
+                    subtitle = "ป้องกันระบบหน่วงเวลาแจ้งเตือนรายชั่วโมง",
+                    isGranted = hasExactAlarmPermission,
+                    onOpenSettings = {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                "package:${context.packageName}".toUri()
                             )
-                        }
+                        )
+                    }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                PermissionStatusRow(
+                    title = "ทำงานเบื้องหลังไม่จำกัดแบต",
+                    subtitle = "ป้องกันเครื่องปิดแถบลอยตอนสลับแอป",
+                    isGranted = isIgnoringBattery,
+                    onOpenSettings = {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                "package:${context.packageName}".toUri()
+                            )
+                        )
+                    }
+                )
+            }
+
+            // ====================================================================
+            // 2. APPEARANCE (Theme)
+            // ====================================================================
+            TacticalSectionHeader(
+                title = "รูปแบบการแสดงผล",
+                tag = "THEME",
+                tagColor = CyberColors.Teal
+            )
+            TacticalSettingsCard {
+                Text(
+                    text = "โหมดสีของแอป",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                val themeOptions = listOf(
+                    AppThemeMode.SYSTEM to "ตามระบบ",
+                    AppThemeMode.LIGHT to "สว่าง",
+                    AppThemeMode.DARK to "มืด"
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    themeOptions.forEach { [mode, label] ->
+                        TacticalOptionTile(
+                            label = label,
+                            selected = state.settings.themeMode == mode,
+                            accentColor = CyberColors.Teal,
+                            onClick = {
+                                viewModel.onIntent(SettingsContract.Intent.ChangeThemeMode(mode))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
 
-            // หมวด 1: การแจ้งเตือนและเสียง
-            SettingsSectionTitle("การแจ้งเตือนและเสียง")
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            // ====================================================================
+            // 3. ALERTS & AUDIO
+            // ====================================================================
+            TacticalSectionHeader(
+                title = "การแจ้งเตือนและเสียง",
+                tag = "AUDIO",
+                tagColor = CyberColors.Cyan
+            )
+            TacticalSettingsCard(accentColor = CyberColors.Cyan) {
+                Text(
+                    text = "ระยะเวลาแสดงป๊อปอัปทับหน้าจอ",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                val durationOptions = listOf(
+                    3 to "3 วิ",
+                    6 to "6 วิ",
+                    10 to "10 วิ",
+                    0 to "ค้างไว้"
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        "ระยะเวลาแสดงป๊อปอัปทับหน้าจอ",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    val durationOptions =
-                        listOf(3 to "3 วิ", 6 to "6 วิ", 10 to "10 วิ", 0 to "ค้างไว้")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        durationOptions.forEach { (sec, label) ->
-                            FilterChip(
-                                selected = state.settings.popupDurationSeconds == sec,
-                                onClick = {
-                                    viewModel.onIntent(
-                                        SettingsContract.Intent.ChangePopupDuration(
-                                            sec
-                                        )
-                                    )
-                                },
-                                label = { Text(label) }
-                            )
-                        }
+                    durationOptions.forEach { [sec, label] ->
+                        TacticalOptionTile(
+                            label = label,
+                            selected = state.settings.popupDurationSeconds == sec,
+                            accentColor = CyberColors.Cyan,
+                            useMonospace = sec > 0,
+                            onClick = {
+                                viewModel.onIntent(SettingsContract.Intent.ChangePopupDuration(sec))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
+                }
 
-                    HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                    SettingsSwitchRow(
-                        title = "เสียงแจ้งเตือน",
-                        subtitle = "เล่นเสียงแจ้งเตือนเมื่อครบเวลาคูลดาวน์หรือรอบลงยอด",
-                        checked = state.settings.isSoundEnabled,
-                        onCheckedChange = {
-                            if (!it) {
-                                previewRingtone?.stop()
-                                isPreviewPlaying = false
-                            }
-                            viewModel.onIntent(SettingsContract.Intent.ToggleSound(it))
+                SettingsSwitchRow(
+                    title = "เสียงแจ้งเตือน",
+                    subtitle = "เล่นเสียงแจ้งเตือนเมื่อครบเวลาคูลดาวน์หรือรอบลงยอด",
+                    checked = state.settings.isSoundEnabled,
+                    onCheckedChange = {
+                        if (!it) {
+                            previewRingtone?.stop()
+                            isPreviewPlaying = false
                         }
-                    )
+                        viewModel.onIntent(SettingsContract.Intent.ToggleSound(it))
+                    }
+                )
 
-                    if (state.settings.isSoundEnabled) {
+                if (state.settings.isSoundEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            1.dp,
+                            CyberColors.Cyan.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "เสียงที่ใช้ตอนนี้",
-                                    style = MaterialTheme.typography.labelMedium
+                                    text = "เสียงที่ใช้ตอนนี้",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     text = state.settings.alertSoundTitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
+                                    color = CyberColors.Cyan,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
                                     onClick = {
@@ -272,22 +362,28 @@ fun SettingsScreen(
                                             runCatching {
                                                 previewRingtone?.stop()
                                                 previewRingtone =
-                                                    RingtoneManager.getRingtone(context, uri)
-                                                        ?.apply {
-                                                            play()
-                                                        }
+                                                    RingtoneManager.getRingtone(context, uri)?.apply {
+                                                        play()
+                                                    }
                                                 isPreviewPlaying = true
                                             }
                                         }
                                     },
-                                    contentPadding = PaddingValues(
-                                        horizontal = 10.dp,
-                                        vertical = 4.dp
-                                    )
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPreviewPlaying) CyberColors.Amber else MaterialTheme.colorScheme.outline
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
-                                    Text(if (isPreviewPlaying) "หยุด" else "ฟัง")
+                                    Text(
+                                        text = if (isPreviewPlaying) "หยุด" else "ฟัง",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPreviewPlaying) CyberColors.Amber else MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
-                                FilledTonalButton(
+                                Button(
                                     onClick = {
                                         previewRingtone?.stop()
                                         isPreviewPlaying = false
@@ -318,295 +414,342 @@ fun SettingsScreen(
                                             }
                                         ringtonePickerLauncher.launch(pickerIntent)
                                     },
-                                    contentPadding = PaddingValues(
-                                        horizontal = 12.dp,
-                                        vertical = 4.dp
-                                    )
+                                    colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
-                                    Text("เลือกเสียง")
+                                    Text("เลือกเสียง", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
-
-                    SettingsSwitchRow(
-                        title = "การสั่นเตือน",
-                        subtitle = "สั่นเตือนเมื่อป๊อปอัปหรือแถบลอยแจ้งเตือนเด้งขึ้น",
-                        checked = state.settings.isVibrationEnabled,
-                        onCheckedChange = {
-                            viewModel.onIntent(
-                                SettingsContract.Intent.ToggleVibration(
-                                    it
-                                )
-                            )
-                        }
-                    )
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                SettingsSwitchRow(
+                    title = "การสั่นเตือน",
+                    subtitle = "สั่นเตือนเมื่อป๊อปอัปหรือแถบลอยแจ้งเตือนเด้งขึ้น",
+                    checked = state.settings.isVibrationEnabled,
+                    onCheckedChange = {
+                        viewModel.onIntent(SettingsContract.Intent.ToggleVibration(it))
+                    }
+                )
             }
 
-            // หมวด 2: แถบลอยข้างจอ (Floating Sidebar)
-            SettingsSectionTitle("แถบลอยข้างจอ (Floating Sidebar)")
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsSwitchRow(
-                        title = "เปิดใช้งานแถบข้างจอ",
-                        subtitle = "แสดงแท็บคูลดาวน์ทับแอปอื่นขณะเล่นเกม",
-                        checked = state.settings.isSidebarEnabled,
-                        onCheckedChange = {
-                            viewModel.onIntent(
-                                SettingsContract.Intent.ToggleSidebar(
-                                    it
-                                )
-                            )
-                        }
-                    )
-
-                    HorizontalDivider()
-
-                    Text("ตำแหน่งขอบจอ", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = state.settings.sidebarSide == SidebarSide.LEFT,
-                            onClick = {
-                                viewModel.onIntent(
-                                    SettingsContract.Intent.ChangeSidebarSide(
-                                        SidebarSide.LEFT
-                                    )
-                                )
-                            },
-                            label = { Text("ขอบซ้าย") }
-                        )
-                        FilterChip(
-                            selected = state.settings.sidebarSide == SidebarSide.RIGHT,
-                            onClick = {
-                                viewModel.onIntent(
-                                    SettingsContract.Intent.ChangeSidebarSide(
-                                        SidebarSide.RIGHT
-                                    )
-                                )
-                            },
-                            label = { Text("ขอบขวา") }
-                        )
+            // ====================================================================
+            // 4. FLOATING SIDEBAR HUD
+            // ====================================================================
+            TacticalSectionHeader(
+                title = "แถบลอยข้างจอ",
+                tag = "FLOATING HUD",
+                tagColor = CyberColors.Teal
+            )
+            TacticalSettingsCard {
+                SettingsSwitchRow(
+                    title = "เปิดใช้งานแถบข้างจอ",
+                    subtitle = "แสดงแถบลอยคูลดาวน์และลงยอดทับแอปอื่น",
+                    checked = state.settings.isSidebarEnabled,
+                    onCheckedChange = {
+                        viewModel.onIntent(SettingsContract.Intent.ToggleSidebar(it))
                     }
+                )
 
-                    Column {
-                        val sliderState = rememberSliderState(
-                            value = state.settings.sidebarCollapsedAlpha,
-                            trackRange = 0.3f..1.0f
-                        )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        // อัปเดตค่าใน sliderState หากค่าจาก ViewModel/State เปลี่ยนแปลงจากภายนอก
-                        LaunchedEffect(state.settings.sidebarCollapsedAlpha) {
-                            if (sliderState.value != state.settings.sidebarCollapsedAlpha) {
-                                sliderState.value = state.settings.sidebarCollapsedAlpha
-                            }
-                        }
+                Text(
+                    text = "ตำแหน่งขอบจอ",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TacticalOptionTile(
+                        label = "ขอบซ้าย",
+                        selected = state.settings.sidebarSide == SidebarSide.LEFT,
+                        accentColor = CyberColors.Teal,
+                        onClick = {
+                            viewModel.onIntent(
+                                SettingsContract.Intent.ChangeSidebarSide(SidebarSide.LEFT)
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TacticalOptionTile(
+                        label = "ขอบขวา",
+                        selected = state.settings.sidebarSide == SidebarSide.RIGHT,
+                        accentColor = CyberColors.Teal,
+                        onClick = {
+                            viewModel.onIntent(
+                                SettingsContract.Intent.ChangeSidebarSide(SidebarSide.RIGHT)
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                        val percent = (sliderState.value * 100).roundToInt()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val percent = (state.settings.sidebarCollapsedAlpha * 100).roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "ความเข้มแถบตอนย่อเก็บ: $percent%",
-                            style = MaterialTheme.typography.titleSmall
+                            text = "ความเข้มแถบตอนย่อเก็บ",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
                         )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = CyberColors.Teal.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "$percent%",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CyberColors.Teal,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    val sliderState = rememberSliderState(
+                        value = state.settings.sidebarCollapsedAlpha.coerceIn(0.3f, 1.0f),
+                        trackRange = 0.3f..1.0f
+                    )
+                    Slider(
+                        state = sliderState,
+                        onValueChange = {
+                            viewModel.onIntent(SettingsContract.Intent.ChangeSidebarAlpha(it))
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = CyberColors.Teal,
+                            activeTrackColor = CyberColors.Teal,
+                            inactiveTrackColor = CyberColors.Teal.copy(alpha = 0.2f)
+                        )
+                    )
+                }
+            }
 
-                        Slider(
-                            state = sliderState,
-                            onValueChange = { sliderState.value = it },
-                            onValueChangeFinished = {
-                                viewModel.onIntent(
-                                    SettingsContract.Intent.ChangeSidebarAlpha(sliderState.value)
-                                )
-                            }
+            // ====================================================================
+            // 5. DATA MANAGEMENT
+            // ====================================================================
+            TacticalSectionHeader(
+                title = "จัดการข้อมูล",
+                tag = "STORAGE",
+                tagColor = CyberColors.Amber
+            )
+            TacticalSettingsCard(accentColor = CyberColors.Amber) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "ล้างรายการที่เสร็จสิ้นแล้ว",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = "มีรายการสถานะเสร็จสิ้น ${state.completedCount} รายการ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        enabled = state.completedCount > 0,
+                        onClick = { viewModel.onIntent(SettingsContract.Intent.ClearCompletedTimers) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyberColors.Crimson,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("ล้างทั้งหมด", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            // หมวด 3: สถานะสิทธิ์ระบบ (System Health)
-            SettingsSectionTitle("สถานะสิทธิ์ระบบ (ป้องกันแอปโดนปิด)")
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            // ====================================================================
+            // 6. ABOUT
+            // ====================================================================
+            TacticalSectionHeader(
+                title = "เกี่ยวกับแอป",
+                tag = "BUILD",
+                tagColor = CyberColors.Teal
+            )
+            TacticalSettingsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PermissionStatusRow(
-                        title = "แสดงทับแอปอื่น (Overlay)",
-                        isGranted = hasOverlayPermission,
-                        onOpenSettings = { openOverlaySettings(context) }
-                    )
-                    HorizontalDivider()
-                    PermissionStatusRow(
-                        title = "ตั้งปลุกตรงเวลาเป๊ะ (Exact Alarm)",
-                        isGranted = hasExactAlarmPermission,
-                        onOpenSettings = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                    "package:${context.packageName}".toUri()
-                                )
-                            )
-                        }
-                    )
-                    HorizontalDivider()
-                    PermissionStatusRow(
-                        title = "ทำงานเบื้องหลังไม่จำกัดแบต",
-                        isGranted = isIgnoringBattery,
-                        onOpenSettings = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    "package:${context.packageName}".toUri()
-                                )
-                            )
-                        }
-                    )
-                }
-            }
-
-            // หมวด 4: จัดการข้อมูล
-            SettingsSectionTitle("จัดการข้อมูล")
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "CooldownTracker",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "พัฒนาโดย CharnonProject",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyberColors.Teal,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "© 2026 CharnonProject. All rights reserved.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CyberColors.Teal.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.45f))
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                "ล้างรายการที่เสร็จสิ้นแล้ว",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = "มีรายการสถานะเสร็จสิ้น ${state.completedCount} รายการ",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "VERSION",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                        FilledTonalButton(
-                            enabled = state.completedCount > 0,
-                            onClick = { viewModel.onIntent(SettingsContract.Intent.ClearCompletedTimers) }
-                        ) {
-                            Text("ล้างทั้งหมด")
+                            Text(
+                                text = BuildConfig.VERSION_NAME,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CyberColors.Teal
+                            )
                         }
                     }
-
-                    HorizontalDivider()
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "ล้างคลังใบรายงานเก่า (Field Survey)",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = if (state.archiveCount > 0) {
-                                    "เก็บไว้ ${state.archiveCount} ไฟล์ (${formatArchiveBytes(state.archiveTotalBytes)})"
-                                } else {
-                                    "ยังไม่มีไฟล์รายงานในคลัง"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            enabled = state.archiveCount > 0,
-                            onClick = { showClearArchivesConfirm = true },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Text("ล้างคลังไฟล์")
-                        }
-                    }
-                }
-            }
-
-            SettingsSectionTitle("เกี่ยวกับแอป")
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "CooldownTracker · v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "พัฒนาโดย CharnonProject",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "© 2026 CharnonProject. All rights reserved.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
             Spacer(Modifier.height(24.dp))
         }
     }
+}
 
-    if (showClearArchivesConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearArchivesConfirm = false },
-            title = { Text("ยืนยันล้างคลังใบรายงาน?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "ไฟล์รายงานที่จบงานแล้วทั้งหมด ${state.archiveCount} ไฟล์ " +
-                            "(${formatArchiveBytes(state.archiveTotalBytes)}) จะถูกลบออกจากเครื่องถาวร"
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearArchivesConfirm = false }) {
-                    Text("ยกเลิก")
-                }
-            },
-            confirmButton = {
-                OutlinedButton(
-                    onClick = {
-                        showClearArchivesConfirm = false
-                        viewModel.onIntent(SettingsContract.Intent.ClearSurveyArchives)
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("ลบทั้งหมด", fontWeight = FontWeight.Bold)
-                }
-            }
+@Composable
+private fun TacticalSectionHeader(
+    title: String,
+    tag: String,
+    tagColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(tagColor)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = tagColor.copy(alpha = 0.15f)
+        ) {
+            Text(
+                text = tag,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                ),
+                fontWeight = FontWeight.Bold,
+                color = tagColor,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TacticalSettingsCard(
+    modifier: Modifier = Modifier,
+    accentColor: Color = CyberColors.Teal,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
         )
     }
 }
 
-private fun formatArchiveBytes(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
-    val mb = kb / 1024.0
-    return String.format(Locale.US, "%.1f MB", mb)
-}
-
 @Composable
-private fun SettingsSectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary
-    )
+private fun TacticalOptionTile(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    useMonospace: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            accentColor.copy(alpha = 0.18f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        ),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = if (useMonospace) FontFamily.Monospace else FontFamily.Default
+            ),
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+            color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp)
+        )
+    }
 }
 
 @Composable
@@ -621,8 +764,15 @@ private fun SettingsSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -630,32 +780,105 @@ private fun SettingsSwitchRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = CyberColors.Teal
+            )
+        )
     }
 }
 
 @Composable
 private fun PermissionStatusRow(
     title: String,
+    subtitle: String,
     isGranted: Boolean,
     onOpenSettings: () -> Unit
 ) {
+    val statusColor = if (isGranted) CyberColors.Teal else CyberColors.Amber
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = if (isGranted) "✓ พร้อมใช้งาน" else "✕ ยังไม่ได้เปิดสิทธิ์",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
             )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-        if (!isGranted) {
-            OutlinedButton(onClick = onOpenSettings) {
-                Text("เปิดสิทธิ์")
+        Spacer(Modifier.width(10.dp))
+        if (isGranted) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = CyberColors.Teal.copy(alpha = 0.15f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = CyberColors.Teal,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "พร้อม",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = CyberColors.Teal
+                    )
+                }
+            }
+        } else {
+            Surface(
+                onClick = onOpenSettings,
+                shape = RoundedCornerShape(8.dp),
+                color = CyberColors.Amber.copy(alpha = 0.18f),
+                border = BorderStroke(1.dp, CyberColors.Amber.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = CyberColors.Amber,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "เปิดสิทธิ์",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CyberColors.Amber
+                    )
+                }
             }
         }
     }

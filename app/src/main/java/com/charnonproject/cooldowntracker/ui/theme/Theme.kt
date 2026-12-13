@@ -57,41 +57,41 @@ private val SidebarDarkColorScheme = darkColorScheme(
     onErrorContainer = Rose400
 )
 
-// ชุดสีโหมดสว่าง (Clean Slate White + Deep Teal Accent)
+// ชุดสีโหมดสว่าง (Tactical Aero-Frost Light: การ์ดขาวลอยเด่นบนพื้นไอซ์สเลต)
 private val SidebarLightColorScheme = lightColorScheme(
     primary = Teal600,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFCCFBF1),
-    onPrimaryContainer = Color(0xFF134E4A),
+    onPrimaryContainer = Color(0xFF0F4C46),
 
-    secondary = Teal600,
+    secondary = AeroCyan600,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE2E8F0),
-    onSecondaryContainer = Slate900,
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF0C4A6E),
 
-    tertiary = Color(0xFFD97706),
+    tertiary = SolarAmber600,
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFEF3C7),
     onTertiaryContainer = Color(0xFF78350F),
 
-    background = Color(0xFFF8FAFC),
-    onBackground = Slate900,
+    background = FrostBg,
+    onBackground = Slate950,
 
-    surface = Color(0xFFF8FAFC),
-    onSurface = Slate900,
-    surfaceVariant = Color(0xFFE2E8F0),
-    onSurfaceVariant = Color(0xFF475569),
+    surface = FrostBg,
+    onSurface = Slate950,
+    surfaceVariant = FrostPill,
+    onSurfaceVariant = Slate600,
 
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color.White,
-    surfaceContainer = Color(0xFFF1F5F9),
-    surfaceContainerHigh = Color(0xFFE2E8F0),
-    surfaceContainerHighest = Color(0xFFCBD5E1),
+    surfaceContainerLowest = FrostCard,
+    surfaceContainerLow = FrostRecessed,
+    surfaceContainer = FrostSurface,
+    surfaceContainerHigh = FrostCard,
+    surfaceContainerHighest = FrostPill,
 
-    outline = Color(0xFF94A3B8),
-    outlineVariant = Color(0xFFCBD5E1),
+    outline = FrostOutline,
+    outlineVariant = FrostOutlineHairline,
 
-    error = Color(0xFFDC2626),
+    error = PrecisionRed600,
     onError = Color.White,
     errorContainer = Color(0xFFFEE2E2),
     onErrorContainer = Color(0xFF991B1B)
@@ -106,6 +106,10 @@ fun CooldownTrackerTheme(
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
+    }
+
+    if (CyberColors.isDarkTheme != isDark) {
+        CyberColors.isDarkTheme = isDark
     }
 
     val colorScheme = if (isDark) SidebarDarkColorScheme else SidebarLightColorScheme

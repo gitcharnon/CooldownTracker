@@ -10,13 +10,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,21 +28,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -50,12 +51,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconToggleButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -73,10 +70,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -85,29 +85,40 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.charnonproject.cooldowntracker.core.service.OverlaySidebarService
+import com.charnonproject.cooldowntracker.data.local.AppSettingsPreferences
 import com.charnonproject.cooldowntracker.data.mapper.SurveyCellMapper
 import com.charnonproject.cooldowntracker.data.ocr.SurveyOcrProcessor
 import com.charnonproject.cooldowntracker.domain.model.AppMode
+import com.charnonproject.cooldowntracker.domain.model.AppSettings
+import com.charnonproject.cooldowntracker.domain.model.SidebarSide
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventLogModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyEventType
 import com.charnonproject.cooldowntracker.domain.model.SurveyRecordModel
 import com.charnonproject.cooldowntracker.domain.model.SurveyRole
 import com.charnonproject.cooldowntracker.domain.model.SurveySessionModel
+import com.charnonproject.cooldowntracker.domain.model.SurveyShiftType
 import com.charnonproject.cooldowntracker.domain.repository.SurveyArchiveModel
 import com.charnonproject.cooldowntracker.ui.components.ModeSwitcherDropdown
-import com.charnonproject.cooldowntracker.ui.screen.dashboard.formatDuration
+import com.charnonproject.cooldowntracker.ui.components.ScrollDownCue
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.components.EventMatrixGrid
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.components.HourlyTelemetryCard
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.components.NextRoundCockpitCard
+import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.components.ShiftCommandHeaderCard
 import com.charnonproject.cooldowntracker.ui.theme.CyberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.max
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import androidx.compose.foundation.lazy.grid.items as gridItems
 
@@ -121,6 +132,32 @@ fun SurveyDashboardScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val ocrProcessor: SurveyOcrProcessor = koinInject()
+    val settingsPreferences: AppSettingsPreferences = koinInject()
+    val appSettings by settingsPreferences.settingsFlow
+        .collectAsStateWithLifecycle(initialValue = AppSettings())
+    val scope = rememberCoroutineScope()
+    var isMinimizingToOverlay by remember { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isMinimizingToOverlay = false
+    }
+
+    val isLeftEdge = appSettings.sidebarSide == SidebarSide.LEFT
+    val minimizeScale by animateFloatAsState(
+        targetValue = if (isMinimizingToOverlay) 0.16f else 1f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "minimizeScale"
+    )
+    val minimizeAlpha by animateFloatAsState(
+        targetValue = if (isMinimizingToOverlay) 0f else 1f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "minimizeAlpha"
+    )
+    val minimizeShiftX by animateFloatAsState(
+        targetValue = if (isMinimizingToOverlay) (if (isLeftEdge) -160f else 160f) else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "minimizeShiftX"
+    )
 
     var editingRecord by remember { mutableStateOf<SurveyRecordModel?>(null) }
     var showSpecialEventDialog by remember { mutableStateOf(false) }
@@ -222,6 +259,20 @@ fun SurveyDashboardScreen(
     }
 
     Scaffold(
+        modifier = Modifier.graphicsLayer {
+            scaleX = minimizeScale
+            scaleY = minimizeScale
+            alpha = minimizeAlpha
+            translationX = minimizeShiftX
+            transformOrigin = TransformOrigin(
+                pivotFractionX = if (isLeftEdge) 0f else 1f,
+                pivotFractionY = 0.32f
+            )
+            if (isMinimizingToOverlay) {
+                shape = RoundedCornerShape(28.dp)
+                clip = true
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -236,37 +287,50 @@ fun SurveyDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
-                        if (state.isSidebarEnabled) {
-                            FilledTonalButton(
-                                onClick = {
+                        FilledTonalButton(
+                            enabled = !isMinimizingToOverlay,
+                            onClick = {
+                                if (!Settings.canDrawOverlays(context)) {
                                     Toast.makeText(
                                         context,
-                                        "พับจอแล้ว · ใช้ต่อผ่านแถบลอยข้างจอ",
+                                        "กรุณาอนุญาตแสดงทับแอปอื่นก่อนพับจอ",
                                         Toast.LENGTH_SHORT
                                     ).show()
+                                    onRequestOverlayPermission()
+                                    return@FilledTonalButton
+                                }
+                                scope.launch {
+                                    if (!state.isSidebarEnabled) {
+                                        viewModel.onIntent(
+                                            SurveyDashboardContract.Intent.ToggleSidebar(true)
+                                        )
+                                        delay(140.milliseconds)
+                                    }
+                                    isMinimizingToOverlay = true
+                                    delay(230.milliseconds)
                                     (context as? Activity)?.moveTaskToBack(true)
-                                },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = CyberColors.Teal.copy(alpha = 0.18f),
-                                    contentColor = CyberColors.Teal
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.size(width = 86.dp, height = 36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloseFullscreen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "พับจอ",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
+                                }
+                            },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CyberColors.Teal.copy(alpha = 0.18f),
+                                contentColor = CyberColors.Teal
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(width = 86.dp, height = 36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloseFullscreen,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "พับจอ",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                         FilledTonalIconToggleButton(
                             checked = state.isSidebarEnabled,
@@ -324,6 +388,10 @@ fun SurveyDashboardScreen(
                 records = state.records,
                 nextPending = state.nextPendingRecord,
                 recordedCount = state.recordedCount,
+                shiftPeopleTotal = state.shiftPeopleTotal,
+                shiftVehicleTotal = state.shiftVehicleTotal,
+                anomalyCount = state.anomalyCount,
+                rowMetricsByRecordId = state.rowMetricsByRecordId,
                 ongoingEvents = state.ongoingEventsByType,
                 allEvents = state.events,
                 isExporting = state.isExporting,
@@ -529,6 +597,10 @@ private fun ActiveShiftView(
     records: List<SurveyRecordModel>,
     nextPending: SurveyRecordModel?,
     recordedCount: Int,
+    shiftPeopleTotal: Int,
+    shiftVehicleTotal: Int,
+    anomalyCount: Int,
+    rowMetricsByRecordId: Map<Long, HourlyCardMetrics>,
     ongoingEvents: Map<SurveyEventType, SurveyEventLogModel>,
     allEvents: List<SurveyEventLogModel>,
     isExporting: Boolean,
@@ -543,407 +615,177 @@ private fun ActiveShiftView(
     onEndAndExportClick: () -> Unit,
     onManageEventsClick: () -> Unit
 ) {
-    val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) {
-            value = System.currentTimeMillis()
-            delay(1.seconds)
-        }
-    }
+    val listState = rememberLazyListState()
+    var isCompactCards by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val stampText = remember(session) {
         SurveyCellMapper.buildCheckInStamp(
             session.workerName, session.deviceCode, session.startEpoch, session.endEpoch
         )
     }
+    val isFinalShiftOfSurvey = remember(records) {
+        records.lastOrNull()?.let {
+            it.dayNumber >= 2 && it.shiftType == SurveyShiftType.NIGHT
+        } == true
+    }
 
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. การ์ดข้อมูลผลัด + ไฟล์ .xlsx + ปุ่มเปิดดูไฟล์ / ส่งต่อไฟล์
-        item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${session.siteName} (${session.siteCode})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "ผู้ปฏิบัติงาน: $stampText",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CyberColors.Teal,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        TextButton(
-                            onClick = onEndShiftClick,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) {
-                            Text("จบงาน")
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .clickable(onClick = onPickTemplate)
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.AttachFile,
-                            contentDescription = null,
-                            tint = CyberColors.Teal,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = session.templateFileName
-                                ?: "ยังไม่ผูกไฟล์ .xlsx (แตะเพื่อเลือกจากเครื่อง/LINE)",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FilledTonalButton(
-                            enabled = !isExporting,
-                            onClick = onOpenExcel,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (isExporting) "กำลังเตรียม..." else "เปิดดูไฟล์",
-                                fontSize = 12.sp
-                            )
-                        }
-                        Button(
-                            enabled = !isExporting,
-                            onClick = onExportExcel,
-                            colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("ส่งต่อไฟล์", fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. การ์ดนับถอยหลังรอบถัดไป + ปุ่มลงยอด
-        item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.5.dp, CyberColors.Teal.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (nextPending != null) {
-                        val remaining = max(0L, nextPending.scheduledEpoch - nowMillis)
-                        val isDue = remaining == 0L
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "รอบถัดไป · วันที่ ${nextPending.dayNumber} ${nextPending.shiftType.displayName} ชม.${nextPending.hourIndex}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (isDue) CyberColors.Amber else CyberColors.Teal,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isDue) {
-                                        "ถึงเวลาลงยอดแล้ว! (${timeFmt.format(Date(nextPending.scheduledEpoch))})"
-                                    } else {
-                                        "เป้าหมาย ${timeFmt.format(Date(nextPending.scheduledEpoch))} · เสร็จแล้ว $recordedCount/${records.size}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = formatDuration(remaining),
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontFamily = FontFamily.Monospace
-                                ),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isDue) CyberColors.Amber else CyberColors.Teal
-                            )
-                        }
-
-                        Button(
-                            onClick = { onRecordClick(nextPending) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDue) CyberColors.Amber else CyberColors.Teal
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("ลงยอดรอบนี้", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Text(
-                            text = "ลงยอดครบทุกชั่วโมงในผลัดแล้ว ($recordedCount/${records.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = CyberColors.Teal
-                        )
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedButton(
-                                onClick = { onOvertime(true) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("+30 นาที (ต่อเวลา)", fontSize = 12.sp)
-                            }
-                            Button(
-                                enabled = !isExporting,
-                                onClick = onEndAndExportClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = if (isExporting) "กำลังเตรียม..." else "จบงาน/ส่งไฟล์",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. แถบปุ่มเหตุการณ์เรียลไทม์ (แถว 48–53)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "บันทึกเหตุการณ์เรียลไทม์ (แถว 48–53)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // ZONE 1: การ์ดบัญชาการผลัด + KPI Telemetry Strip
+            item(key = "zone_header", contentType = "shift_header") {
+                ShiftCommandHeaderCard(
+                    session = session,
+                    stampText = stampText,
+                    recordedCount = recordedCount,
+                    totalCount = records.size,
+                    shiftPeopleTotal = shiftPeopleTotal,
+                    shiftVehicleTotal = shiftVehicleTotal,
+                    anomalyCount = anomalyCount,
+                    isExporting = isExporting,
+                    onPickTemplate = onPickTemplate,
+                    onOpenExcel = onOpenExcel,
+                    onExportExcel = onExportExcel,
+                    onEndShiftClick = onEndShiftClick
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(SurveyEventType.entries) { eventType ->
-                        val ongoing = ongoingEvents[eventType]
-                        val isRunning = ongoing != null
-                        val label = if (isRunning) {
-                            "${eventType.emoji} ${eventType.label} (${timeFmt.format(Date(ongoing.startEpoch))}...)"
-                        } else {
-                            "${eventType.emoji} ${eventType.label}"
-                        }
-                        FilterChip(
-                            selected = isRunning,
-                            onClick = { onToggleEvent(eventType) },
-                            label = {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (isRunning) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CyberColors.Amber.copy(alpha = 0.25f),
-                                selectedLabelColor = CyberColors.Amber
-                            )
-                        )
-                    }
-                }
-                if (allEvents.isNotEmpty()) {
-                    val grouped = allEvents.groupBy { it.eventType }
-                    Surface(
-                        onClick = onManageEventsClick,
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "สรุปเหตุการณ์ที่บันทึกไว้",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CyberColors.Teal,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "แก้ไขเหตุการณ์",
-                                        tint = CyberColors.Teal,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "แตะเพื่อแก้ไข",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = CyberColors.Teal
-                                    )
-                                }
-                            }
-                            grouped.forEach { [type, list] ->
-                                Text(
-                                    text = "${type.emoji} ${type.label}: ${
-                                        SurveyCellMapper.formatEventCellValue(
-                                            list
-                                        )
-                                    }",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
             }
-        }
 
-        // 4. รายการรอบทั้งหมดในผลัด
-        item {
-            Text(
-                text = "ตารางยอดในผลัดนี้ (แตะเพื่อลงยอดหรือแก้ไข)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
+            // ZONE 2: การ์ดนับถอยหลังรอบถัดไป (แยกนาฬิกา 1 วิ ไว้ข้างใน ไม่ให้กวน LazyColumn)
+            item(key = "zone_cockpit", contentType = "next_round_cockpit") {
+                LiveNextRoundCockpitSlot(
+                    nextPending = nextPending,
+                    recordedCount = recordedCount,
+                    totalCount = records.size,
+                    timeFmt = timeFmt,
+                    isExporting = isExporting,
+                    isFinalShiftOfSurvey = isFinalShiftOfSurvey,
+                    onRecordClick = onRecordClick,
+                    onOvertime = onOvertime,
+                    onEndAndExportClick = onEndAndExportClick
+                )
+            }
 
-        items(records, key = { it.id }) { record ->
-            val peopleSummary = listOf(
-                record.peopleCol1,
-                record.peopleCol2,
-                record.peopleCol3
-            ).joinToString(" / ") { it?.toString() ?: "-" }
-            val vehicleSummary = listOf(
-                record.vehicleCol1,
-                record.vehicleCol2,
-                record.vehicleCol3
-            ).joinToString(" / ") { it?.toString() ?: "-" }
-            val hasAnyValue = listOf(
-                record.peopleCol1, record.peopleCol2, record.peopleCol3,
-                record.vehicleCol1, record.vehicleCol2, record.vehicleCol3
-            ).any { it != null }
+            // ZONE 3: แผงเหตุการณ์เรียลไทม์ 3x2 + การ์ดสรุปเหตุการณ์
+            item(key = "zone_events", contentType = "event_matrix") {
+                EventMatrixGrid(
+                    ongoingEvents = ongoingEvents,
+                    allEvents = allEvents,
+                    timeFmt = timeFmt,
+                    onToggleEvent = onToggleEvent,
+                    onManageEventsClick = onManageEventsClick
+                )
+            }
 
-            Surface(
-                onClick = { onRecordClick(record) },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = when {
-                        record.isRecorded -> CyberColors.Teal.copy(alpha = 0.5f)
-                        hasAnyValue -> CyberColors.Amber.copy(alpha = 0.5f)
-                        else -> MaterialTheme.colorScheme.outlineVariant
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            // ZONE 4 HEADER: หัวข้อตารางยอด + ปุ่มสลับโหมดละเอียด/กระชับ
+            item(key = "zone_records_title", contentType = "section_header") {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    record.isRecorded -> CyberColors.Teal
-                                    hasAnyValue -> CyberColors.Amber
-                                    else -> MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                    Text(
+                        text = "ตารางยอดในผลัดนี้ (แตะเพื่อแก้ไข)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${timeFmt.format(Date(record.scheduledEpoch))} · วันที่ ${record.dayNumber} ${record.shiftType.displayName} ชม.${record.hourIndex}" +
-                                    if (record.isExtraHalfHour) " (+30น.)" else "",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (record.isRecorded || hasAnyValue) {
-                            Text(
-                                text = "คน: $peopleSummary  |  รถ: $vehicleSummary",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (record.isRecorded) MaterialTheme.colorScheme.primary else CyberColors.Amber
-                            )
-                            if (!record.isRecorded) {
-                                Text(
-                                    text = "มีข้อมูลเดิมในไฟล์ · รอลงช่องของคุณ",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CyberColors.Amber
-                                )
-                            }
+                    Surface(
+                        onClick = { isCompactCards = !isCompactCards },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isCompactCards) {
+                            CyberColors.Teal.copy(alpha = 0.18f)
                         } else {
-                            Text(
-                                text = "รอลงยอด",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (!record.remark.isNullOrBlank()) {
-                            Text(
-                                text = "หมายเหตุ: ${record.remark}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyberColors.Amber
-                            )
-                        }
-                    }
-                    if (record.isRecorded) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = "บันทึกแล้ว",
-                            tint = CyberColors.Teal,
-                            modifier = Modifier.size(20.dp)
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCompactCards) CyberColors.Teal.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Text(
+                            text = if (isCompactCards) "โหมดกระชับ" else "โหมดละเอียด",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCompactCards) CyberColors.Teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
+
+            // ZONE 4 ITEMS: การ์ดรายชั่วโมงแบบ Telemetry Matrix
+            items(
+                items = records,
+                key = { it.id },
+                contentType = { "hourly_card" }
+            ) { record ->
+                HourlyTelemetryCard(
+                    record = record,
+                    metrics = rowMetricsByRecordId[record.id],
+                    isNextPending = nextPending?.id == record.id,
+                    isCompact = isCompactCards,
+                    activeRoleCol = session.defaultRole.columnIndex,
+                    timeFmt = timeFmt,
+                    onClick = { onRecordClick(record) }
+                )
+            }
+        }
+
+        ScrollDownCue(
+            listState = listState,
+            label = "เลื่อนดูตารางยอด"
+        )
+    }
+}
+
+/**
+ * แยกขอบเขตการ Recompose ของนาฬิกา 1 วินาทีให้อยู่เฉพาะในการ์ดนับถอยหลังเท่านั้น
+ * เพื่อไม่ให้ทั้ง ActiveShiftView และ LazyColumn ถูกกระตุ้นให้ Recompose ทุกวินาทีขณะเลื่อนหน้าจอ
+ */
+@Composable
+private fun LiveNextRoundCockpitSlot(
+    nextPending: SurveyRecordModel?,
+    recordedCount: Int,
+    totalCount: Int,
+    timeFmt: SimpleDateFormat,
+    isExporting: Boolean,
+    isFinalShiftOfSurvey: Boolean,
+    onRecordClick: (SurveyRecordModel) -> Unit,
+    onOvertime: (isHalfHour: Boolean) -> Unit,
+    onEndAndExportClick: () -> Unit
+) {
+    val nowMillis by produceState(
+        initialValue = System.currentTimeMillis(),
+        key1 = nextPending?.id
+    ) {
+        if (nextPending == null) {
+            value = System.currentTimeMillis()
+            return@produceState
+        }
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1.seconds)
         }
     }
+
+    NextRoundCockpitCard(
+        nextPending = nextPending,
+        recordedCount = recordedCount,
+        totalCount = totalCount,
+        nowMillis = nowMillis,
+        timeFmt = timeFmt,
+        isExporting = isExporting,
+        isFinalShiftOfSurvey = isFinalShiftOfSurvey,
+        onRecordClick = onRecordClick,
+        onOvertime = onOvertime,
+        onEndAndExportClick = onEndAndExportClick
+    )
 }
 
 @Composable
@@ -958,30 +800,83 @@ private fun ArchiveReportsView(
     var pendingDelete by remember { mutableStateOf<SurveyArchiveModel?>(null) }
     val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.US) }
     val timeFmt = remember { SimpleDateFormat("HH.mm", Locale.US) }
+    val totalBytes = remember(archives) { archives.sumOf { it.fileSizeBytes } }
 
     Column(
         modifier = modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Tactical Vault Header Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "คลังใบรายงานเก่า (${archives.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "แตะการ์ดเพื่อเปิดดูในแอปอื่น หรือกดแชร์เข้า LINE ได้ทันที",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                ) {
+                    Box(
+                        modifier = Modifier.size(38.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "กลับ",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "คลังใบรายงานเก่า",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = CyberColors.Teal.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = "${archives.size} ไฟล์",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CyberColors.Teal,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (archives.isEmpty()) {
+                            "ไฟล์ .xlsx ที่จบงานแล้วจะถูกสำรองไว้อัตโนมัติ"
+                        } else {
+                            "แตะการ์ดเพื่อเปิดดู · พื้นที่ใช้ไป ${formatArchiveFileSize(totalBytes)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -992,27 +887,45 @@ private fun ArchiveReportsView(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(56.dp)
-                    )
-                    Text(
-                        text = "ยังไม่มีใบรายงานที่จบงานแล้ว",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "เมื่อกดจบงาน ระบบจะสำรองไฟล์ .xlsx ไว้ที่นี่ให้อัตโนมัติ",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        textAlign = TextAlign.Center
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(CyberColors.Teal.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = CyberColors.Teal,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Text(
+                            text = "ยังไม่มีใบรายงานที่จบงานแล้ว",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "เมื่อกดจบงาน ระบบจะสำรองไฟล์ .xlsx เก็บไว้ในคลังนี้ให้อัตโนมัติสูงสุด 30 ไฟล์",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         } else {
@@ -1029,103 +942,156 @@ private fun ArchiveReportsView(
                         onClick = { onOpenArchive(item) },
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.4f)),
+                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.42f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(CyberColors.Teal)
+                            )
+
+                            Column(
+                                modifier = Modifier.padding(11.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(CyberColors.Teal.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Description,
-                                        contentDescription = null,
-                                        tint = CyberColors.Teal,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Text(
-                                    text = dateFmt.format(Date(item.createdAtEpoch)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(CyberColors.Teal.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Description,
+                                            contentDescription = null,
+                                            tint = CyberColors.Teal,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
 
-                            Text(
-                                text = item.siteName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Text(
-                                text = "${item.workerName} · วันที่ ${item.dayNumber}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.sp,
-                                color = CyberColors.Teal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Text(
-                                text = "$shiftTime · ${formatArchiveFileSize(item.fileSizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace
-                                ),
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = { onShareArchive(item) },
-                                    contentPadding = PaddingValues(
-                                        horizontal = 6.dp,
-                                        vertical = 0.dp
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = "แชร์",
-                                        tint = CyberColors.Teal,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("แชร์", fontSize = 11.sp, color = CyberColors.Teal)
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = CyberColors.Cyan.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "DAY ${item.dayNumber}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp
+                                            ),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = CyberColors.Cyan,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
 
-                                IconButton(
-                                    onClick = { pendingDelete = item },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "ลบไฟล์",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = item.siteName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Text(
+                                        text = item.workerName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyberColors.Teal,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "$shiftTime · ${formatArchiveFileSize(item.fileSizeBytes)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = dateFmt.format(Date(item.createdAtEpoch)),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 9.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        onClick = { onShareArchive(item) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = CyberColors.Teal.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, CyberColors.Teal.copy(alpha = 0.45f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "แชร์",
+                                                tint = CyberColors.Teal,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "แชร์",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CyberColors.Teal
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = { pendingDelete = item },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = CyberColors.Crimson.copy(alpha = 0.14f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(30.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "ลบไฟล์",
+                                                tint = CyberColors.Crimson,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1138,22 +1104,21 @@ private fun ArchiveReportsView(
     pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("ลบใบรายงานนี้?", fontWeight = FontWeight.Bold) },
+            title = { Text("ลบใบรายงานนี้?", fontWeight = FontWeight.ExtraBold) },
             text = { Text("ต้องการลบไฟล์ \"${target.fileName}\" ออกจากคลังใช่ไหม?") },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text("ยกเลิก") }
             },
             confirmButton = {
-                OutlinedButton(
+                Button(
                     onClick = {
                         pendingDelete = null
                         onDeleteArchive(target)
                     },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
+                    colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Crimson),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("ลบ", fontWeight = FontWeight.Bold)
+                    Text("ลบไฟล์", fontWeight = FontWeight.Bold)
                 }
             }
         )

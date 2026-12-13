@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.1] - 2026-12-13
+
+### Added
+- **Tactical HUD Super Remake (Field Survey Mode)**: ยกเครื่องหน้า Dashboard ผลัดงานเป็น Telemetry HUD 4 โซน (`ShiftCommandHeaderCard`, `NextRoundCockpitCard`, `EventMatrixGrid`, `HourlyTelemetryCard`) พร้อมแสดงยอดสะสมคน/รถ, ตัวเลขรายชั่วโมง (Delta), แถบ Peak-Hour และสลับโหมดละเอียด/กระชับ
+- **Shrink-to-Overlay Minimize Transition**: ปุ่ม **พับจอ** ย่อหน้าจอแบบอนิเมชั่นวิ่งเข้าหาขอบแถบ Overlay อัตโนมัติ (พร้อมเปิด Sidebar ให้อัตโนมัติหากยังปิดอยู่)
+- **Tactical Aero-Frost Light Theme**: รีเมคโหมดสว่างใหม่ทั้งหมดด้วยคู่สี Aero-Frost และ Dynamic `CyberColors` ที่ปรับความคมชัดตามธีมสว่าง/มืดอัตโนมัติ
+- **ScrollDownCue**: เพิ่มแถบแจ้งเตือนพร้อมอนิเมชั่นลูกศรเด้งเมื่อมีเนื้อหาให้เลื่อนลงต่อ (แตะเพื่อเลื่อนลงได้ทันที)
+
+### Changed
+- รีเมค UI ของ **Survey Setup Wizard**, **Archive Vault**, **Settings Screen** (พร้อม System Readiness HUD) และ **Survey Dialogs** ให้เป็นสไตล์ Tactical HUD เดียวกันทั้งหมด
+- ปรับปรุงความลื่นไหลของการเลื่อนหน้า `ActiveShiftView` โดยแยกขอบเขต Recompose ของตัวนับเวลา 1 วินาที (`LiveNextRoundCockpitSlot`), เพิ่ม `contentType` ใน `LazyColumn` และใช้ GPU `graphicsLayer` กับ `ScrollDownCue`
+
 ## [1.3.0] - 2026-12-13
 ### Added
 - **Overlay ดูข้อมูลตาราง 10 คอลัมน์ (`SurveyDataViewerOverlay`):** ตรึงคอลัมน์ซ้าย (`ชม. 1–8` และแถว `รวม`) ปัดแนวนอนดูยอด `คนผ่าน` / `รถผ่าน` (3 ช่อง + คอลัมน์สีแดง `ผลต่างรายชั่วโมง`) และ `หมายเหตุ` พร้อมดึงข้อมูลเก่าจากไฟล์ `.xlsx` ที่แนบมาแสดงครบทุกวัน/ผลัด

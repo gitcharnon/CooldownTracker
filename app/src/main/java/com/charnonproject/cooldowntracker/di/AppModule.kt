@@ -123,7 +123,8 @@ val appModule = module {
             settingsPreferences = get(),
             excelExporter = get(),
             excelReader = get(),
-            alarmScheduler = get()
+            alarmScheduler = get(),
+            calculateSurveyTableUseCase = get()
         )
     }
 }
