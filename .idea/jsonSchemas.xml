@@ -3,19 +3,21 @@
   <component name="JsonSchemaMappingsProjectConfiguration">
     <state>
       <map>
-        <entry key="version.json">
+        <entry key="No JSON schema">
           <value>
             <SchemaInfo>
-              <option name="name" value="version.json" />
-              <option name="relativePathToSchema" value="https://raw.githubusercontent.com/dotnet/Nerdbank.GitVersioning/master/src/NerdBank.GitVersioning/version.schema.json" />
+              <option name="ignoredFile" value="true" />
+              <option name="name" value="No JSON schema" />
+              <option name="relativePathToSchema" value="" />
               <option name="applicationDefined" value="true" />
               <option name="patterns">
                 <list>
                   <Item>
-                    <option name="path" value="version.json" />
+                    <option name="path" value="file://$PROJECT_DIR$/version.json" />
                   </Item>
                 </list>
               </option>
+              <option name="isIgnoredFile" value="true" />
             </SchemaInfo>
           </value>
         </entry>
