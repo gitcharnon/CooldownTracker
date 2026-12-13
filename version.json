@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 8,
-  "latestVersionName": "1.3.0",
-  "minSupportedVersionCode": 7,
+  "latestVersionCode": 9,
+  "latestVersionName": "1.3.1",
+  "minSupportedVersionCode": 8,
   "status": "active",
-  "message": "อัปเดต v1.3.0 เพิ่มหน้าต่าง Overlay ดูตาราง 10 คอลัมน์, ปุ่มส่งไฟล์ & จบงาน, แจ้งเตือนเปลี่ยนผลัด และปุ่มพับจอ",
+  "message": "อัปเดต v1.3.1 ยกเครื่อง UI โหมด Survey แบบ Tactical HUD, ธีมสว่าง Aero-Frost, อนิเมชั่นพับจอเข้า Overlay และปรับปรุงความลื่นไหลการสกรอลล์",
   "downloadUrl": "https://github.com/gitcharnon/CooldownTracker/releases/latest"
 }
