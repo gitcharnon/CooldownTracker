@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 9,
-  "latestVersionName": "1.3.1",
-  "minSupportedVersionCode": 8,
+  "latestVersionCode": 10,
+  "latestVersionName": "1.4.0",
+  "minSupportedVersionCode": 9,
   "status": "active",
-  "message": "อัปเดต v1.3.1 ยกเครื่อง UI โหมด Survey แบบ Tactical HUD, ธีมสว่าง Aero-Frost, อนิเมชั่นพับจอเข้า Overlay และปรับปรุงความลื่นไหลการสกรอลล์",
+  "message": "อัปเดต v1.4.0 แก้บั๊กหน้าแรกแนวนอนบนแท็บเล็ตเลื่อนปุ่มข้ามไม่ได้, แก้หมุนหน้าจอหน้ากรอกรายละเอียดแล้วเด้งกลับหน้าแรก, แก้ปิดตารางใน Overlay แล้วเด้งไปหน้ากรอกตัวเลข และแก้สไลเดอร์ความเข้มแถบลอยในหน้าตั้งค่าไม่เลื่อนตามนิ้ว",
   "downloadUrl": "https://github.com/gitcharnon/CooldownTracker/releases/latest"
 }

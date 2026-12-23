@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,10 +64,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,15 +97,36 @@ import org.koin.compose.koinInject
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
-private enum class SetupStep {
+internal enum class SetupStep {
     WELCOME,
     CREATE_NEW_REPORT,
     SCANNING,
     CONFIGURE
 }
 
+internal data class SetupWizardDraft(
+    val currentStep: SetupStep = SetupStep.WELCOME,
+    val scanningFileName: String = "",
+    val parsedInfo: ParsedSurveyFileInfo? = null,
+    val workerName: String = "",
+    val deviceCode: String = "",
+    val dayNumber: Int? = null,
+    val defaultRole: SurveyRole = SurveyRole.ROLE_12H,
+    val selectedPreset: ShiftPreset? = null,
+    val isCustomTimeSelected: Boolean = false,
+    val startHour: Int = 6,
+    val startMinute: Int = 30,
+    val durationHours: Int = 8,
+    val lateMinutes: Int = 0,
+    val lateRemark: String = "",
+    val showTimeWheel: Boolean = false,
+    val showConfirmStartDialog: Boolean = false
+)
+
 @Composable
-fun SurveySetupWizard(
+internal fun SurveySetupWizard(
+    draft: SetupWizardDraft,
+    onUpdateDraft: ((SetupWizardDraft) -> SetupWizardDraft) -> Unit,
     modifier: Modifier = Modifier,
     archiveCount: Int = 0,
     onOpenArchive: () -> Unit = {},
@@ -119,47 +140,40 @@ fun SurveySetupWizard(
 
     val workerProfileHistory by settingsPreferences.workerProfileHistory.collectAsState(initial = emptyList())
 
-    var currentStep by remember { mutableStateOf(SetupStep.WELCOME) }
     var isCreatingReport by remember { mutableStateOf(false) }
-    var scanningFileName by remember { mutableStateOf("") }
-    var parsedInfo by remember { mutableStateOf<ParsedSurveyFileInfo?>(null) }
+    var isWorkerFieldFocused by remember { mutableStateOf(false) }
+
+    val currentStep = draft.currentStep
+    val scanningFileName = draft.scanningFileName
+    val parsedInfo = draft.parsedInfo
+    val workerName = draft.workerName
+    val deviceCode = draft.deviceCode
+    val dayNumber = draft.dayNumber
+    val defaultRole = draft.defaultRole
+    val selectedPreset = draft.selectedPreset
+    val isCustomTimeSelected = draft.isCustomTimeSelected
+    val startHour = draft.startHour
+    val startMinute = draft.startMinute
+    val durationHours = draft.durationHours
+    val lateMinutes = draft.lateMinutes
+    val minuteOffset = if (startMinute == 0) 0 else 30
+    val lateRemark = draft.lateRemark
+    val showTimeWheel = draft.showTimeWheel
+    val showConfirmStartDialog = draft.showConfirmStartDialog
 
     BackHandler(enabled = currentStep != SetupStep.WELCOME && currentStep != SetupStep.SCANNING) {
-        currentStep = SetupStep.WELCOME
+        onUpdateDraft { it.copy(currentStep = SetupStep.WELCOME) }
     }
-
-    var workerName by remember { mutableStateOf("") }
-    var isWorkerFieldFocused by remember { mutableStateOf(false) }
-    var deviceCode by remember { mutableStateOf("") }
-    var dayNumber by remember { mutableStateOf<Int?>(null) }
-    var defaultRole by remember { mutableStateOf(SurveyRole.ROLE_12H) }
 
     val selectableRoles = remember {
         listOf(SurveyRole.ROLE_12H, SurveyRole.ROLE_8H)
     }
-
-    var selectedPreset by remember { mutableStateOf<ShiftPreset?>(null) }
-    var isCustomTimeSelected by remember { mutableStateOf(false) }
-    var startHour by remember { mutableIntStateOf(6) }
-    var startMinute by remember { mutableIntStateOf(30) }
-    var durationHours by remember { mutableIntStateOf(8) }
-    var lateMinutes by remember { mutableIntStateOf(0) }
-    val minuteOffset = if (startMinute == 0) 0 else 30
-    var lateRemark by remember { mutableStateOf("") }
-    var showTimeWheel by remember { mutableStateOf(false) }
-    var showConfirmStartDialog by remember { mutableStateOf(false) }
 
     val suggestedRole: SurveyRole? = remember(parsedInfo, dayNumber) {
         val day = dayNumber ?: return@remember null
         parsedInfo?.let { info ->
             val raw = if (day == 1) info.suggestedDay1Role else info.suggestedDay2Role
             if (raw in selectableRoles) raw else SurveyRole.ROLE_12H
-        }
-    }
-
-    LaunchedEffect(suggestedRole) {
-        if (suggestedRole != null) {
-            defaultRole = suggestedRole
         }
     }
 
@@ -183,31 +197,39 @@ fun SurveySetupWizard(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
-            val previousStep = currentStep
-            scanningFileName = fileName
-            currentStep = SetupStep.SCANNING
+            onUpdateDraft {
+                it.copy(
+                    scanningFileName = fileName,
+                    currentStep = SetupStep.SCANNING
+                )
+            }
 
             scope.launch {
                 val readResult = excelReader.readTemplateInfo(uri, fileName)
                 delay(650L.milliseconds)
                 readResult.onSuccess { info ->
-                    parsedInfo = info
-                    dayNumber = info.suggestedDayNumber
                     val suggested =
                         if (info.suggestedDayNumber == 1) info.suggestedDay1Role else info.suggestedDay2Role
-                    defaultRole =
+                    val resolvedRole =
                         if (suggested in selectableRoles) suggested else SurveyRole.ROLE_12H
-                    selectedPreset = null
-                    isCustomTimeSelected = false
-                    lateMinutes = 0
-                    currentStep = SetupStep.CONFIGURE
+                    onUpdateDraft {
+                        it.copy(
+                            parsedInfo = info,
+                            dayNumber = info.suggestedDayNumber,
+                            defaultRole = resolvedRole,
+                            selectedPreset = null,
+                            isCustomTimeSelected = false,
+                            lateMinutes = 0,
+                            currentStep = SetupStep.CONFIGURE
+                        )
+                    }
                 }.onFailure {
                     Toast.makeText(
                         context,
                         "ไฟล์ไม่ถูกต้องหรือไม่ใช่ไฟล์ Excel (.xlsx) ที่รองรับ",
                         Toast.LENGTH_LONG
                     ).show()
-                    currentStep = previousStep
+                    onUpdateDraft { it.copy(currentStep = currentStep) }
                 }
             }
         }
@@ -229,14 +251,20 @@ fun SurveySetupWizard(
                 onOpenArchive = onOpenArchive,
                 modifier = modifier,
                 onPickFile = ::launchFilePicker,
-                onCreateNewReport = { currentStep = SetupStep.CREATE_NEW_REPORT },
+                onCreateNewReport = {
+                    onUpdateDraft { it.copy(currentStep = SetupStep.CREATE_NEW_REPORT) }
+                },
                 onSkipWithoutFile = {
-                    parsedInfo = null
-                    dayNumber = null
-                    selectedPreset = null
-                    isCustomTimeSelected = false
-                    lateMinutes = 0
-                    currentStep = SetupStep.CONFIGURE
+                    onUpdateDraft {
+                        it.copy(
+                            parsedInfo = null,
+                            dayNumber = null,
+                            selectedPreset = null,
+                            isCustomTimeSelected = false,
+                            lateMinutes = 0,
+                            currentStep = SetupStep.CONFIGURE
+                        )
+                    }
                 }
             )
         }
@@ -244,14 +272,14 @@ fun SurveySetupWizard(
         SetupStep.CREATE_NEW_REPORT -> {
             SurveyCreateReportStep(
                 isCreating = isCreatingReport,
-                onBack = { currentStep = SetupStep.WELCOME },
+                onBack = { onUpdateDraft { it.copy(currentStep = SetupStep.WELCOME) } },
                 onCreateReport = { req ->
                     scope.launch {
                         isCreatingReport = true
                         val result = excelExporter.createNewReportFromAsset(req)
                         isCreatingReport = false
                         result.onSuccess { [uri, fileName] ->
-                            parsedInfo = ParsedSurveyFileInfo(
+                            val createdInfo = ParsedSurveyFileInfo(
                                 fileUri = uri.toString(),
                                 fileName = fileName,
                                 siteCode = req.siteCode.trim().ifEmpty { "-" },
@@ -267,12 +295,17 @@ fun SurveySetupWizard(
                                 suggestedDay2Role = SurveyRole.ROLE_12H,
                                 existingCellMap = emptyMap()
                             )
-                            dayNumber = 1
-                            defaultRole = SurveyRole.ROLE_12H
-                            selectedPreset = null
-                            isCustomTimeSelected = false
-                            lateMinutes = 0
-                            currentStep = SetupStep.CONFIGURE
+                            onUpdateDraft {
+                                it.copy(
+                                    parsedInfo = createdInfo,
+                                    dayNumber = 1,
+                                    defaultRole = SurveyRole.ROLE_12H,
+                                    selectedPreset = null,
+                                    isCustomTimeSelected = false,
+                                    lateMinutes = 0,
+                                    currentStep = SetupStep.CONFIGURE
+                                )
+                            }
                         }.onFailure { err ->
                             Toast.makeText(
                                 context,
@@ -347,7 +380,7 @@ fun SurveySetupWizard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = workerName,
-                            onValueChange = { workerName = it },
+                            onValueChange = { value -> onUpdateDraft { it.copy(workerName = value) } },
                             label = { Text("ชื่อ-นามสกุล") },
                             placeholder = {
                                 Text(
@@ -364,7 +397,7 @@ fun SurveySetupWizard(
                         )
                         OutlinedTextField(
                             value = deviceCode,
-                            onValueChange = { deviceCode = it },
+                            onValueChange = { value -> onUpdateDraft { it.copy(deviceCode = value) } },
                             label = { Text("เลขเครื่อง") },
                             placeholder = {
                                 Text(
@@ -393,9 +426,11 @@ fun SurveySetupWizard(
                                 InputChip(
                                     selected = false,
                                     onClick = {
-                                        workerName = saved.name
-                                        if (saved.deviceCode.isNotBlank()) {
-                                            deviceCode = saved.deviceCode
+                                        onUpdateDraft {
+                                            it.copy(
+                                                workerName = saved.name,
+                                                deviceCode = saved.deviceCode.ifBlank { it.deviceCode }
+                                            )
                                         }
                                     },
                                     label = {
@@ -446,9 +481,11 @@ fun SurveySetupWizard(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable {
-                                                    workerName = suggestion.name
-                                                    if (suggestion.deviceCode.isNotBlank()) {
-                                                        deviceCode = suggestion.deviceCode
+                                                    onUpdateDraft {
+                                                        it.copy(
+                                                            workerName = suggestion.name,
+                                                            deviceCode = suggestion.deviceCode.ifBlank { it.deviceCode }
+                                                        )
                                                     }
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -535,13 +572,31 @@ fun SurveySetupWizard(
                         DaySelectButton(
                             label = d1Label,
                             selected = dayNumber == 1,
-                            onClick = { dayNumber = 1 },
+                            onClick = {
+                                onUpdateDraft { cur ->
+                                    val recRole = cur.parsedInfo?.suggestedDay1Role
+                                        ?.takeIf { it in selectableRoles }
+                                    cur.copy(
+                                        dayNumber = 1,
+                                        defaultRole = recRole ?: cur.defaultRole
+                                    )
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         DaySelectButton(
                             label = d2Label,
                             selected = dayNumber == 2,
-                            onClick = { dayNumber = 2 },
+                            onClick = {
+                                onUpdateDraft { cur ->
+                                    val recRole = cur.parsedInfo?.suggestedDay2Role
+                                        ?.takeIf { it in selectableRoles }
+                                    cur.copy(
+                                        dayNumber = 2,
+                                        defaultRole = recRole ?: cur.defaultRole
+                                    )
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -559,7 +614,7 @@ fun SurveySetupWizard(
                             val isSelected = defaultRole == role
                             val isRecommended = suggestedRole == role
                             Surface(
-                                onClick = { defaultRole = role },
+                                onClick = { onUpdateDraft { it.copy(defaultRole = role) } },
                                 shape = RoundedCornerShape(12.dp),
                                 color = when {
                                     isSelected -> CyberColors.Teal.copy(alpha = 0.20f)
@@ -648,14 +703,18 @@ fun SurveySetupWizard(
                                     Surface(
                                         onClick = {
                                             if (preset == null) {
-                                                showTimeWheel = true
+                                                onUpdateDraft { it.copy(showTimeWheel = true) }
                                             } else {
-                                                selectedPreset = preset
-                                                isCustomTimeSelected = false
-                                                startHour = preset.startHour
-                                                startMinute = preset.startMinute
-                                                durationHours = preset.durationHours
-                                                lateMinutes = 0
+                                                onUpdateDraft {
+                                                    it.copy(
+                                                        selectedPreset = preset,
+                                                        isCustomTimeSelected = false,
+                                                        startHour = preset.startHour,
+                                                        startMinute = preset.startMinute,
+                                                        durationHours = preset.durationHours,
+                                                        lateMinutes = 0
+                                                    )
+                                                }
                                             }
                                         },
                                         shape = RoundedCornerShape(8.dp),
@@ -720,17 +779,22 @@ fun SurveySetupWizard(
                             maxLateMinutes = maxLateMinutes,
                             excelTimePreview = excelTimeRangeStr,
                             onDecrease = {
-                                lateMinutes = (safeLateMinutes - 30).coerceAtLeast(0)
+                                onUpdateDraft {
+                                    it.copy(lateMinutes = (safeLateMinutes - 30).coerceAtLeast(0))
+                                }
                             },
                             onIncrease = {
-                                lateMinutes =
-                                    (safeLateMinutes + 30).coerceAtMost(maxLateMinutes)
+                                onUpdateDraft {
+                                    it.copy(
+                                        lateMinutes = (safeLateMinutes + 30).coerceAtMost(maxLateMinutes)
+                                    )
+                                }
                             }
                         )
                     }
 
                     Surface(
-                        onClick = { showTimeWheel = true },
+                        onClick = { onUpdateDraft { it.copy(showTimeWheel = true) } },
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         border = BorderStroke(
@@ -846,7 +910,7 @@ fun SurveySetupWizard(
 
                     OutlinedTextField(
                         value = lateRemark,
-                        onValueChange = { lateRemark = it },
+                        onValueChange = { value -> onUpdateDraft { it.copy(lateRemark = value) } },
                         label = { Text("หมายเหตุเริ่มผลัด (ไม่บังคับ)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -858,7 +922,7 @@ fun SurveySetupWizard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     OutlinedButton(
-                        onClick = { currentStep = SetupStep.WELCOME },
+                        onClick = { onUpdateDraft { it.copy(currentStep = SetupStep.WELCOME) } },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -890,7 +954,7 @@ fun SurveySetupWizard(
                                 ).show()
                                 return@Button
                             }
-                            showConfirmStartDialog = true
+                            onUpdateDraft { it.copy(showConfirmStartDialog = true) }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
                         shape = RoundedCornerShape(14.dp),
@@ -912,24 +976,22 @@ fun SurveySetupWizard(
             }
 
             if (showConfirmStartDialog && dayNumber != null) {
-                val selectedDay = dayNumber!!
-                val info = parsedInfo
                 val shiftLabel = selectedPreset?.label?.substringBefore("(")?.trim() ?: "กำหนดเอง"
-                val dayDateStr = if (selectedDay == 1) info?.day1Date else info?.day2Date
+                val dayDateStr = if (dayNumber == 1) parsedInfo?.day1Date else parsedInfo?.day2Date
                 val dayDisplay =
-                    dayDateStr?.takeIf { it != "-" }?.let { "วันที่ $selectedDay ($it)" }
-                        ?: "วันที่ $selectedDay"
+                    dayDateStr?.takeIf { it != "-" }?.let { "วันที่ $dayNumber ($it)" }
+                        ?: "วันที่ $dayNumber"
 
                 ConfirmStartShiftDialog(
-                    fileName = info?.fileName,
+                    fileName = parsedInfo?.fileName,
                     workerName = workerName,
                     deviceCode = deviceCode,
                     shiftSummary = "$shiftLabel เริ่ม $excelTimeRangeStr",
                     lateMinutes = safeLateMinutes,
                     dayDisplay = dayDisplay,
-                    onBack = { showConfirmStartDialog = false },
+                    onBack = { onUpdateDraft { it.copy(showConfirmStartDialog = false) } },
                     onConfirm = {
-                        showConfirmStartDialog = false
+                        onUpdateDraft { it.copy(showConfirmStartDialog = false) }
                         val autoLateNote = if (safeLateMinutes > 0) {
                             "สาย ${formatLateDuration(safeLateMinutes)}"
                         } else {
@@ -941,11 +1003,11 @@ fun SurveySetupWizard(
 
                         onStartShift(
                             SurveyDashboardContract.Intent.StartSession(
-                                siteCode = info?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
-                                siteName = info?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
+                                siteCode = parsedInfo?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
+                                siteName = parsedInfo?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
                                 workerName = workerName,
                                 deviceCode = deviceCode,
-                                dayNumber = selectedDay,
+                                dayNumber = dayNumber,
                                 defaultRole = defaultRole,
                                 startHour = startHour,
                                 startMinute = startMinute,
@@ -953,9 +1015,9 @@ fun SurveySetupWizard(
                                 minuteOffset = minuteOffset,
                                 lateRemark = combinedRemark,
                                 lateMinutes = safeLateMinutes,
-                                templateFileUri = info?.fileUri,
-                                templateFileName = info?.fileName,
-                                existingCellMap = info?.existingCellMap.orEmpty()
+                                templateFileUri = parsedInfo?.fileUri,
+                                templateFileName = parsedInfo?.fileName,
+                                existingCellMap = parsedInfo?.existingCellMap.orEmpty()
                             )
                         )
                     }
@@ -970,15 +1032,19 @@ fun SurveySetupWizard(
             initialHour = startHour,
             initialMinute = startMinute,
             initialDurationHours = durationHours,
-            onDismiss = { showTimeWheel = false },
+            onDismiss = { onUpdateDraft { it.copy(showTimeWheel = false) } },
             onConfirm = { h, m, dur ->
-                selectedPreset = null
-                isCustomTimeSelected = true
-                startHour = h
-                startMinute = m
-                durationHours = dur
-                lateMinutes = 0
-                showTimeWheel = false
+                onUpdateDraft {
+                    it.copy(
+                        selectedPreset = null,
+                        isCustomTimeSelected = true,
+                        startHour = h,
+                        startMinute = m,
+                        durationHours = dur,
+                        lateMinutes = 0,
+                        showTimeWheel = false
+                    )
+                }
             }
         )
     }
@@ -1369,17 +1435,19 @@ private fun WelcomeDropzoneStep(
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = maxHeight)
+                    .padding(horizontal = 4.dp, vertical = 12.dp)
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

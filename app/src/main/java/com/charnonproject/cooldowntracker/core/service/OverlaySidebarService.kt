@@ -329,6 +329,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                             Long, Int?, Int?, Int?, Int?, Int?, Int?, String?
                         ) -> Unit = { recordId, p1, p2, p3, v1, v2, v3, remark ->
                             alertRingtone?.stop()
+                            surveyAlertTrigger.value = 0L
                             notificationHelper.dismissSurveyAlert()
                             serviceScope.launch {
                                 surveyRepository.recordHourlyGrid(
@@ -415,6 +416,7 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                                 sidebarSide = settings.sidebarSide,
                                 collapsedAlpha = settings.sidebarCollapsedAlpha,
                                 alertTrigger = alertTrigger,
+                                onConsumeAlertTrigger = { surveyAlertTrigger.value = 0L },
                                 isExporting = exporting,
                                 onDragY = { deltaY ->
                                     layoutParams.y =
@@ -447,7 +449,10 @@ class OverlaySidebarService : Service(), LifecycleOwner, SavedStateRegistryOwner
                                     }
                                 },
                                 onOpenApp = ::openMainApp,
-                                onOpenDataViewer = { isDataViewerOpen = true },
+                                onOpenDataViewer = {
+                                    surveyAlertTrigger.value = 0L
+                                    isDataViewerOpen = true
+                                },
                                 onOpenExcelFile = {
                                     val s = activeSession ?: return@SurveySidebarContent
                                     serviceScope.launch {

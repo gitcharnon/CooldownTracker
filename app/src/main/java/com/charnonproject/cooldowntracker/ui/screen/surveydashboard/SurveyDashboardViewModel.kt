@@ -22,6 +22,8 @@ import com.charnonproject.cooldowntracker.ui.screen.surveydashboard.SurveyDashbo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -42,6 +44,16 @@ class SurveyDashboardViewModel(
 ) : ViewModel() {
 
     private val isExporting = MutableStateFlow(false)
+    private val _setupDraft = MutableStateFlow(SetupWizardDraft())
+    internal val setupDraft: StateFlow<SetupWizardDraft> = _setupDraft.asStateFlow()
+
+    internal fun updateSetupDraft(transform: (SetupWizardDraft) -> SetupWizardDraft) {
+        _setupDraft.update(transform)
+    }
+
+    internal fun resetSetupDraft() {
+        _setupDraft.value = SetupWizardDraft()
+    }
 
     private val sessionWithDetails = repository.observeActiveSession().flatMapLatest { session ->
         if (session == null) {
@@ -402,6 +414,7 @@ class SurveyDashboardViewModel(
             )
 
             repository.startNewSession(session, prefilledRecords, initialEvents)
+            resetSetupDraft()
             syncNextSurveyAlarm()
             val stamp = SurveyCellMapper.buildCheckInStamp(
                 session.workerName, session.deviceCode, session.startEpoch, session.endEpoch

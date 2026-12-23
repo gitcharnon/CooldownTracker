@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +131,7 @@ fun SurveyDashboardScreen(
     viewModel: SurveyDashboardViewModel = koinViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val setupDraft by viewModel.setupDraft.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val ocrProcessor: SurveyOcrProcessor = koinInject()
     val settingsPreferences: AppSettingsPreferences = koinInject()
@@ -165,7 +167,7 @@ fun SurveyDashboardScreen(
     var showEndShiftConfirm by remember { mutableStateOf(false) }
     var pendingConfirmEndUri by remember { mutableStateOf<String?>(null) }
     var showPostShareEndDialog by remember { mutableStateOf(false) }
-    var showArchiveScreen by remember { mutableStateOf(false) }
+    var showArchiveScreen by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = showArchiveScreen) {
         showArchiveScreen = false
@@ -375,6 +377,8 @@ fun SurveyDashboardScreen(
             )
         } else if (session == null && !state.isLoading) {
             SurveySetupWizard(
+                draft = setupDraft,
+                onUpdateDraft = viewModel::updateSetupDraft,
                 archiveCount = state.archives.size,
                 onOpenArchive = { showArchiveScreen = true },
                 modifier = Modifier

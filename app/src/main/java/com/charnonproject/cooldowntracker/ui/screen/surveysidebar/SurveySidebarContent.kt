@@ -85,6 +85,7 @@ import kotlin.time.Duration.Companion.seconds
 @Composable
 fun SurveySidebarContent(
     alertTrigger: Long = 0L,
+    onConsumeAlertTrigger: () -> Unit = {},
     session: SurveySessionModel?,
     records: List<SurveyRecordModel>,
     events: List<SurveyEventLogModel>,
@@ -118,6 +119,7 @@ fun SurveySidebarContent(
             isExpanded = true
             isSpecialNoteMode = false
             isQuickLogMode = true
+            onConsumeAlertTrigger()
         }
     }
 

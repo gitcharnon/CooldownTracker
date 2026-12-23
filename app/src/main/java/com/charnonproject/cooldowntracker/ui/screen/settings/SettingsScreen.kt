@@ -493,7 +493,17 @@ fun SettingsScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val percent = (state.settings.sidebarCollapsedAlpha * 100).roundToInt()
+                    val persistedAlpha = state.settings.sidebarCollapsedAlpha.coerceIn(0.3f, 1.0f)
+                    var sliderAlpha by remember { mutableFloatStateOf(persistedAlpha) }
+                    var isDraggingSlider by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(persistedAlpha) {
+                        if (!isDraggingSlider) {
+                            sliderAlpha = persistedAlpha
+                        }
+                    }
+
+                    val percent = (sliderAlpha * 100).roundToInt()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -519,15 +529,19 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    val sliderState = rememberSliderState(
-                        value = state.settings.sidebarCollapsedAlpha.coerceIn(0.3f, 1.0f),
-                        trackRange = 0.3f..1.0f
-                    )
                     Slider(
-                        state = sliderState,
-                        onValueChange = {
-                            viewModel.onIntent(SettingsContract.Intent.ChangeSidebarAlpha(it))
+                        value = sliderAlpha,
+                        onValueChange = { newValue ->
+                            isDraggingSlider = true
+                            sliderAlpha = newValue
                         },
+                        onValueChangeFinished = {
+                            isDraggingSlider = false
+                            viewModel.onIntent(
+                                SettingsContract.Intent.ChangeSidebarAlpha(sliderAlpha)
+                            )
+                        },
+                        valueRange = 0.3f..1.0f,
                         colors = SliderDefaults.colors(
                             thumbColor = CyberColors.Teal,
                             activeTrackColor = CyberColors.Teal,

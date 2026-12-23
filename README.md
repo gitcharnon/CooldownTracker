@@ -13,7 +13,7 @@
 - **Testing:** JUnit 4 (JVM Unit Tests)
 
 ## Version
-- Current Release: **v1.3.1** (`minSdk 33` / Android 13+)
+- Current Release: v1.4.0 (minSdk 33 / Android 13+)
 
 ## Copyright
 Copyright © 2026 CharnonProject. All rights reserved.  
