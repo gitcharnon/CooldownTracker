@@ -224,14 +224,30 @@ object SurveyCellMapper {
         durationHours: Int,
         minuteOffset: Int,
         lateRemark: String? = null,
-        lateMinutes: Int = 0
+        lateMinutes: Int = 0,
+        nowEpoch: Long = System.currentTimeMillis()
     ): Pair<Pair<Long, Long>, List<SurveyRecordModel>> {
+        val safeDuration = durationHours.coerceIn(1, 24)
         val shiftStartCal = Calendar.getInstance().apply {
+            timeInMillis = nowEpoch
             set(Calendar.HOUR_OF_DAY, startHour)
             set(Calendar.MINUTE, startMinute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
+
+        // รองรับกะข้ามเที่ยงคืน (เช่น ผลัดดึก 22:30-06:30 หรือ 18:30-06:30) ที่กดเริ่มหลัง 00:00 น.
+        // หากเวลาปัจจุบันยังอยู่ในช่วงเวลาของกะที่เริ่มตั้งแต่เมื่อวาน ให้ยึดวันเริ่มกะเป็นเมื่อวาน
+        val yesterdayStartCal = (shiftStartCal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterdayEndEpoch = yesterdayStartCal.timeInMillis + (safeDuration * 3_600_000L)
+        if (nowEpoch < shiftStartCal.timeInMillis &&
+            nowEpoch in yesterdayStartCal.timeInMillis..yesterdayEndEpoch
+        ) {
+            shiftStartCal.timeInMillis = yesterdayStartCal.timeInMillis
+        }
+
         val shiftStartEpoch = shiftStartCal.timeInMillis
         val safeLateMinutes = lateMinutes.coerceAtLeast(0)
         val actualStartEpoch = shiftStartEpoch + (safeLateMinutes * 60_000L)
@@ -244,7 +260,7 @@ object SurveyCellMapper {
         val firstSlot = resolveFirstCheckpointSlot(dayNumber, startHour, startMinute, minuteOffset)
         val candidateRecords = mutableListOf<SurveyRecordModel>()
 
-        for (i in 0 until durationHours.coerceIn(1, 24)) {
+        for (i in 0 until safeDuration) {
             val slot = (firstSlot + i).coerceAtMost(47)
             val (recDay, shift, hourIdx) = decodeSlot(slot)
             val scheduledTime = firstLogCal.timeInMillis + (i * 3_600_000L)

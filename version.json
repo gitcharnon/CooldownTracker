@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 10,
-  "latestVersionName": "1.4.0",
-  "minSupportedVersionCode": 9,
+  "latestVersionCode": 11,
+  "latestVersionName": "1.4.1",
+  "minSupportedVersionCode": 10,
   "status": "active",
-  "message": "อัปเดต v1.4.0 แก้บั๊กหน้าแรกแนวนอนบนแท็บเล็ตเลื่อนปุ่มข้ามไม่ได้, แก้หมุนหน้าจอหน้ากรอกรายละเอียดแล้วเด้งกลับหน้าแรก, แก้ปิดตารางใน Overlay แล้วเด้งไปหน้ากรอกตัวเลข และแก้สไลเดอร์ความเข้มแถบลอยในหน้าตั้งค่าไม่เลื่อนตามนิ้ว",
+  "message": "อัปเดต v1.4.1 แก้ผลัดดึกกดเริ่มหลังเที่ยงคืนแล้วนับถอยหลังข้ามวัน, แก้ส่งตัวเลขให้เพื่อนผ่าน Overlay ให้บันทึกยอดให้อัตโนมัติ และเพิ่ม Dialog ตรวจสอบรูปแบบไฟล์รายงานเมื่อนำเข้าไฟล์ไม่ถูกต้อง",
   "downloadUrl": "https://github.com/gitcharnon/CooldownTracker/releases/latest"
 }

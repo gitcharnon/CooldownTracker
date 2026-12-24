@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -104,10 +105,16 @@ internal enum class SetupStep {
     CONFIGURE
 }
 
+internal data class InvalidTemplateAlert(
+    val fileName: String,
+    val reason: String
+)
+
 internal data class SetupWizardDraft(
     val currentStep: SetupStep = SetupStep.WELCOME,
     val scanningFileName: String = "",
     val parsedInfo: ParsedSurveyFileInfo? = null,
+    val invalidTemplateAlert: InvalidTemplateAlert? = null,
     val workerName: String = "",
     val deviceCode: String = "",
     val dayNumber: Int? = null,
@@ -183,11 +190,14 @@ internal fun SurveySetupWizard(
         if (uri != null) {
             val fileName = resolveSetupFileName(context, uri)
             if (!fileName.endsWith(".xlsx", ignoreCase = true)) {
-                Toast.makeText(
-                    context,
-                    "ไม่รองรับไฟล์นี้ กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น",
-                    Toast.LENGTH_LONG
-                ).show()
+                val reason = if (fileName.endsWith(".xls", ignoreCase = true)) {
+                    "ไม่รองรับไฟล์ .xls รุ่นเก่า กรุณาบันทึกเป็นไฟล์ .xlsx ก่อนนำเข้า"
+                } else {
+                    "ไฟล์นี้ไม่ใช่ไฟล์ Excel (.xlsx) กรุณาเลือกไฟล์ใบรายงานสำรวจ (.xlsx)"
+                }
+                onUpdateDraft {
+                    it.copy(invalidTemplateAlert = InvalidTemplateAlert(fileName, reason))
+                }
                 return@rememberLauncherForActivityResult
             }
 
@@ -197,9 +207,11 @@ internal fun SurveySetupWizard(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
+            val previousStep = currentStep
             onUpdateDraft {
                 it.copy(
                     scanningFileName = fileName,
+                    invalidTemplateAlert = null,
                     currentStep = SetupStep.SCANNING
                 )
             }
@@ -215,6 +227,7 @@ internal fun SurveySetupWizard(
                     onUpdateDraft {
                         it.copy(
                             parsedInfo = info,
+                            invalidTemplateAlert = null,
                             dayNumber = info.suggestedDayNumber,
                             defaultRole = resolvedRole,
                             selectedPreset = null,
@@ -223,13 +236,15 @@ internal fun SurveySetupWizard(
                             currentStep = SetupStep.CONFIGURE
                         )
                     }
-                }.onFailure {
-                    Toast.makeText(
-                        context,
-                        "ไฟล์ไม่ถูกต้องหรือไม่ใช่ไฟล์ Excel (.xlsx) ที่รองรับ",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    onUpdateDraft { it.copy(currentStep = currentStep) }
+                }.onFailure { err ->
+                    val message = err.message?.takeIf { it.isNotBlank() }
+                        ?: "ไฟล์นี้ไม่ตรงกับแบบฟอร์มใบรายงานสำรวจ กรุณาเลือกไฟล์รายงานของงานให้ถูกต้อง"
+                    onUpdateDraft {
+                        it.copy(
+                            currentStep = previousStep,
+                            invalidTemplateAlert = InvalidTemplateAlert(fileName, message)
+                        )
+                    }
                 }
             }
         }
@@ -241,6 +256,19 @@ internal fun SurveySetupWizard(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 "application/vnd.ms-excel"
             )
+        )
+    }
+
+    draft.invalidTemplateAlert?.let { alert ->
+        InvalidTemplateFileDialog(
+            alert = alert,
+            onPickAnotherFile = {
+                onUpdateDraft { it.copy(invalidTemplateAlert = null) }
+                launchFilePicker()
+            },
+            onDismiss = {
+                onUpdateDraft { it.copy(invalidTemplateAlert = null) }
+            }
         )
     }
 
@@ -976,14 +1004,16 @@ internal fun SurveySetupWizard(
             }
 
             if (showConfirmStartDialog && dayNumber != null) {
+                val selectedDay = dayNumber!!
+                val info = parsedInfo
                 val shiftLabel = selectedPreset?.label?.substringBefore("(")?.trim() ?: "กำหนดเอง"
-                val dayDateStr = if (dayNumber == 1) parsedInfo?.day1Date else parsedInfo?.day2Date
+                val dayDateStr = if (selectedDay == 1) info?.day1Date else info?.day2Date
                 val dayDisplay =
-                    dayDateStr?.takeIf { it != "-" }?.let { "วันที่ $dayNumber ($it)" }
-                        ?: "วันที่ $dayNumber"
+                    dayDateStr?.takeIf { it != "-" }?.let { "วันที่ $selectedDay ($it)" }
+                        ?: "วันที่ $selectedDay"
 
                 ConfirmStartShiftDialog(
-                    fileName = parsedInfo?.fileName,
+                    fileName = info?.fileName,
                     workerName = workerName,
                     deviceCode = deviceCode,
                     shiftSummary = "$shiftLabel เริ่ม $excelTimeRangeStr",
@@ -1003,11 +1033,11 @@ internal fun SurveySetupWizard(
 
                         onStartShift(
                             SurveyDashboardContract.Intent.StartSession(
-                                siteCode = parsedInfo?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
-                                siteName = parsedInfo?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
+                                siteCode = info?.siteCode?.takeIf { it != "-" } ?: "SITE-01",
+                                siteName = info?.siteName?.takeIf { it != "-" } ?: "ไซต์หน้างาน",
                                 workerName = workerName,
                                 deviceCode = deviceCode,
-                                dayNumber = dayNumber,
+                                dayNumber = selectedDay,
                                 defaultRole = defaultRole,
                                 startHour = startHour,
                                 startMinute = startMinute,
@@ -1015,9 +1045,9 @@ internal fun SurveySetupWizard(
                                 minuteOffset = minuteOffset,
                                 lateRemark = combinedRemark,
                                 lateMinutes = safeLateMinutes,
-                                templateFileUri = parsedInfo?.fileUri,
-                                templateFileName = parsedInfo?.fileName,
-                                existingCellMap = parsedInfo?.existingCellMap.orEmpty()
+                                templateFileUri = info?.fileUri,
+                                templateFileName = info?.fileName,
+                                existingCellMap = info?.existingCellMap.orEmpty()
                             )
                         )
                     }
@@ -1818,4 +1848,99 @@ private fun resolveSetupFileName(context: Context, uri: Uri): String {
             }
         }
     return uri.lastPathSegment?.substringAfterLast('/') ?: "report.xlsx"
+}
+
+@Composable
+internal fun InvalidTemplateFileDialog(
+    alert: InvalidTemplateAlert,
+    onPickAnotherFile: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "ไม่สามารถนำเข้าไฟล์นี้ได้",
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.UploadFile,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = alert.fileName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Text(
+                    text = alert.reason,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Text(
+                    text = "รองรับเฉพาะไฟล์แบบฟอร์มใบรายงานสำรวจ (.xlsx) ของงานเท่านั้น",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onPickAnotherFile,
+                colors = ButtonDefaults.buttonColors(containerColor = CyberColors.Teal),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("เลือกไฟล์ใหม่", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("ยกเลิก")
+            }
+        }
+    )
 }
