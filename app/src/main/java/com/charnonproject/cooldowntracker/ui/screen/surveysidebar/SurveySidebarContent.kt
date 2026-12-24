@@ -860,19 +860,36 @@ private fun SidebarQuickGridForm(
             modifier = Modifier.fillMaxWidth()
         )
 
+        val parsedP1 = p1.toIntOrNull()
+        val parsedP2 = p2.toIntOrNull()
+        val parsedP3 = p3.toIntOrNull()
+        val parsedV1 = v1.toIntOrNull()
+        val parsedV2 = v2.toIntOrNull()
+        val parsedV3 = v3.toIntOrNull()
+        val hasAnyNumber = listOf(parsedP1, parsedP2, parsedP3, parsedV1, parsedV2, parsedV3).any { it != null }
+        val canSaveAndShare = shareText != null && hasAnyNumber
+
         OutlinedButton(
             onClick = {
-                if (shareText == null) {
-                    Toast.makeText(context, "กรุณากรอกหรือแคปตัวเลขก่อนส่ง", Toast.LENGTH_SHORT)
-                        .show()
+                if (!canSaveAndShare) {
+                    Toast.makeText(
+                        context,
+                        "กรุณากรอกหรือแคปตัวเลขอย่างน้อย 1 ช่องก่อนส่ง",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } else {
+                    onSave(
+                        parsedP1, parsedP2, parsedP3,
+                        parsedV1, parsedV2, parsedV3,
+                        remark
+                    )
                     shareNumbersToFriend(context, shareText)
                     onSharedCollapse()
                 }
             },
             border = BorderStroke(
                 1.dp,
-                if (shareText != null) CyberColors.Neon.copy(alpha = 0.7f) else Color(0xFF475569)
+                if (canSaveAndShare) CyberColors.Neon.copy(alpha = 0.7f) else Color(0xFF475569)
             ),
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -881,13 +898,13 @@ private fun SidebarQuickGridForm(
             Icon(
                 imageVector = Icons.Default.Share,
                 contentDescription = null,
-                tint = if (shareText != null) CyberColors.Neon else CyberColors.HudMutedText,
+                tint = if (canSaveAndShare) CyberColors.Neon else CyberColors.HudMutedText,
                 modifier = Modifier.size(15.dp)
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = if (shareText != null) "ส่งตัวเลขให้เพื่อน: $shareText" else "ส่งตัวเลขให้เพื่อน (LINE / แชท)",
-                color = if (shareText != null) CyberColors.Neon else CyberColors.HudMutedText,
+                text = if (canSaveAndShare) "บันทึก & ส่งให้เพื่อน: $shareText" else "บันทึก & ส่งตัวเลขให้เพื่อน (LINE / แชท)",
+                color = if (canSaveAndShare) CyberColors.Neon else CyberColors.HudMutedText,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

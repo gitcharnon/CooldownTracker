@@ -35,21 +35,31 @@ data class ParsedSurveyFileInfo(
     val existingCellMap: Map<String, String> = emptyMap()
 )
 
+class InvalidSurveyTemplateException(message: String) : IllegalArgumentException(message)
+
 class SurveyExcelReader(
     private val context: Context
 ) {
+    private data class ParsedSheetData(
+        val cellMap: Map<String, String>,
+        val formulaCells: Set<String>
+    )
+
     /**
      * แกะไฟล์ .xlsx ที่เลือกจากเครื่อง / LINE เพื่ออ่านหัวตาราง (E1..O4)
+     * ตรวจสอบความถูกต้องของรูปแบบไฟล์และโครงสร้างแบบฟอร์มใบรายงานสำรวจ
      * ตรวจวันที่ยังลงยอดไม่ครบ และหาช่องว่างจากชั่วโมงล่าสุดของทั้งวันที่ 1 และวันที่ 2
      */
     suspend fun readTemplateInfo(uri: Uri, fileName: String): Result<ParsedSurveyFileInfo> =
         withContext(Dispatchers.IO) {
             runCatching {
+                validateFileExtension(fileName)
+
                 var sharedStringsBytes: ByteArray? = null
                 var sheet1Bytes: ByteArray? = null
 
                 val input = context.contentResolver.openInputStream(uri)
-                    ?: error("ไม่สามารถเปิดไฟล์นี้ได้")
+                    ?: throw InvalidSurveyTemplateException("ไม่สามารถเปิดไฟล์นี้ได้ กรุณาลองเลือกไฟล์ใหม่อีกครั้ง")
 
                 input.use { rawIn ->
                     ZipInputStream(rawIn).use { zis ->
@@ -65,9 +75,12 @@ class SurveyExcelReader(
                     }
                 }
 
-                val sheetBytes = sheet1Bytes ?: error("ไม่พบแผ่นงาน sheet1.xml ในไฟล์ .xlsx")
+                val sheetBytes = sheet1Bytes
+                    ?: throw InvalidSurveyTemplateException("ไม่สามารถอ่านไฟล์ได้ กรุณาตรวจสอบว่าเป็นไฟล์ Excel (.xlsx) ที่สมบูรณ์")
                 val sharedStrings = sharedStringsBytes?.let { parseSharedStrings(it) }.orEmpty()
-                val cellMap = parseSheetCells(sheetBytes, sharedStrings)
+                val sheetData = parseSheetData(sheetBytes, sharedStrings)
+                validateSurveyTemplateStructure(sheetData.cellMap, sheetData.formulaCells)
+                val cellMap = sheetData.cellMap
 
                 fun getTextOrDash(ref: String): String =
                     cellMap[ref]?.trim()?.takeIf { it.isNotEmpty() } ?: "-"
@@ -129,19 +142,23 @@ class SurveyExcelReader(
         return list
     }
 
-    private fun parseSheetCells(
+    private fun parseSheetData(
         xmlBytes: ByteArray,
         sharedStrings: List<String>
-    ): Map<String, String> {
+    ): ParsedSheetData {
         val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
         val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
         val cellNodes = doc.getElementsByTagNameNS("*", "c")
         val result = HashMap<String, String>(cellNodes.length)
+        val formulaCells = HashSet<String>()
 
         for (i in 0 until cellNodes.length) {
             val cellEl = cellNodes.item(i) as? Element ?: continue
             val ref = cellEl.getAttribute("r").uppercase(Locale.US)
             if (ref.isEmpty()) continue
+            if (cellEl.getElementsByTagNameNS("*", "f").length > 0) {
+                formulaCells.add(ref)
+            }
             val type = cellEl.getAttribute("t")
 
             val value = when (type) {
@@ -162,7 +179,7 @@ class SurveyExcelReader(
                 result[ref] = value
             }
         }
-        return result
+        return ParsedSheetData(cellMap = result, formulaCells = formulaCells)
     }
 
     companion object {
@@ -170,6 +187,77 @@ class SurveyExcelReader(
             addAll(9..16)
             addAll(23..30)
             addAll(37..44)
+        }
+
+        private val SURVEY_FORMULA_COLS = setOf('E', 'I', 'O', 'S')
+        private val SURVEY_SUMMARY_ROWS = setOf(17, 31, 45, 46)
+        private val DAY2_COLS = setOf("K", "L", "M", "N", "O", "P", "Q", "R", "S", "T")
+        private val SURVEY_TEMPLATE_KEYWORDS = listOf(
+            "ผลัด", "เช้า", "บ่าย", "ดึก",
+            "คน", "รถ", "หมายเหตุ", "รวม",
+            "site", "วันที่", "ฝน", "ตลาด"
+        )
+
+        internal fun validateFileExtension(fileName: String) {
+            val lower = fileName.trim().lowercase(Locale.US)
+            if (lower.isEmpty() || !lower.contains('.')) return
+            when {
+                lower.endsWith(".xlsx") -> Unit
+                lower.endsWith(".xls") -> throw InvalidSurveyTemplateException(
+                    "ไม่รองรับไฟล์ .xls รุ่นเก่า กรุณาบันทึกเป็นไฟล์ .xlsx ก่อนนำเข้า"
+                )
+                else -> throw InvalidSurveyTemplateException(
+                    "ไฟล์นี้ไม่ใช่ไฟล์ Excel (.xlsx) กรุณาเลือกไฟล์ใบรายงานสำรวจ (.xlsx)"
+                )
+            }
+        }
+
+        /**
+         * ตรวจโครงสร้างภายในของไฟล์ .xlsx ว่าเป็นแบบฟอร์มใบรายงานสำรวจของระบบจริง
+         * (ไม่ยึดติดกับชื่อไฟล์ เพื่อให้เปลี่ยนชื่อไฟล์ได้ แต่กันไฟล์ Excel อื่นที่ไม่เกี่ยวข้อง)
+         */
+        internal fun validateSurveyTemplateStructure(
+            cellMap: Map<String, String>,
+            formulaCells: Set<String>
+        ) {
+            if (cellMap.isEmpty()) {
+                throw InvalidSurveyTemplateException(
+                    "ไฟล์ Excel นี้ไม่มีข้อมูล ไม่ใช่แบบฟอร์มใบรายงานสำรวจ"
+                )
+            }
+
+            // 1. คอลัมน์เวลา (คอลัมน์ A) ในแถวชั่วโมง 9..16, 23..30, 37..44 ต้องมีข้อมูลอย่างน้อย 12 แถว
+            val populatedTimeRows = DATA_ROWS.count { row -> !cellMap["A$row"].isNullOrBlank() }
+
+            // 2. โครงสร้างตารางกว้างครอบคลุมฝั่งวันที่ 2 (คอลัมน์ K..T แถว 1..53)
+            val day2CellCount = cellMap.keys.count { ref -> isDay2SurveyCell(ref) }
+
+            // 3. มีคำสำคัญของหัวตาราง/แบบฟอร์มสำรวจ หรือมีสูตรคำนวณในคอลัมน์สูตร/แถวผลรวมของแบบฟอร์ม
+            val allText = cellMap.values.joinToString(" ").lowercase(Locale.US)
+            val matchedKeywords = SURVEY_TEMPLATE_KEYWORDS.count { kw -> allText.contains(kw) }
+            val hasSurveyFormulas = formulaCells.any { ref ->
+                val col = ref.takeWhile { it.isLetter() }
+                val row = ref.dropWhile { it.isLetter() }.toIntOrNull()
+                (col.length == 1 && col[0] in SURVEY_FORMULA_COLS) || (row != null && row in SURVEY_SUMMARY_ROWS)
+            } || SURVEY_SUMMARY_ROWS.any { row ->
+                SURVEY_FORMULA_COLS.any { col -> !cellMap["$col$row"].isNullOrBlank() }
+            }
+
+            val isValid = populatedTimeRows >= 12 &&
+                    day2CellCount >= 6 &&
+                    (matchedKeywords >= 2 || hasSurveyFormulas)
+
+            if (!isValid) {
+                throw InvalidSurveyTemplateException(
+                    "ไฟล์นี้ไม่ตรงกับแบบฟอร์มใบรายงานสำรวจ กรุณาเลือกไฟล์รายงานของงานให้ถูกต้อง"
+                )
+            }
+        }
+
+        private fun isDay2SurveyCell(ref: String): Boolean {
+            val col = ref.takeWhile { it.isLetter() }
+            val row = ref.dropWhile { it.isLetter() }.toIntOrNull() ?: return false
+            return col in DAY2_COLS && row in 1..53
         }
 
         /**

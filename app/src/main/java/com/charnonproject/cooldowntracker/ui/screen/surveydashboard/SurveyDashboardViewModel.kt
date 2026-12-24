@@ -47,6 +47,18 @@ class SurveyDashboardViewModel(
     private val _setupDraft = MutableStateFlow(SetupWizardDraft())
     internal val setupDraft: StateFlow<SetupWizardDraft> = _setupDraft.asStateFlow()
 
+    private val _invalidTemplateAlert = MutableStateFlow<InvalidTemplateAlert?>(null)
+    internal val invalidTemplateAlert: StateFlow<InvalidTemplateAlert?> =
+        _invalidTemplateAlert.asStateFlow()
+
+    internal fun showInvalidTemplateAlert(fileName: String, reason: String) {
+        _invalidTemplateAlert.value = InvalidTemplateAlert(fileName, reason)
+    }
+
+    internal fun dismissInvalidTemplateAlert() {
+        _invalidTemplateAlert.value = null
+    }
+
     internal fun updateSetupDraft(transform: (SetupWizardDraft) -> SetupWizardDraft) {
         _setupDraft.update(transform)
     }
@@ -124,12 +136,10 @@ class SurveyDashboardViewModel(
                                 "ผูกไฟล์ ${intent.fileName} และอัปเดตยอดเดิมเรียบร้อย"
                             )
                         )
-                    }.onFailure {
-                        _effect.send(
-                            ShowToast(
-                                "ไฟล์ไม่ถูกต้อง กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น"
-                            )
-                        )
+                    }.onFailure { err ->
+                        val message = err.message?.takeIf { it.isNotBlank() }
+                            ?: "ไฟล์นี้ไม่ตรงกับแบบฟอร์มใบรายงานสำรวจ กรุณาเลือกไฟล์รายงานของงานให้ถูกต้อง"
+                        showInvalidTemplateAlert(intent.fileName, message)
                     }
                 }
             }

@@ -132,6 +132,7 @@ fun SurveyDashboardScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val setupDraft by viewModel.setupDraft.collectAsStateWithLifecycle()
+    val invalidTemplateAlert by viewModel.invalidTemplateAlert.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val ocrProcessor: SurveyOcrProcessor = koinInject()
     val settingsPreferences: AppSettingsPreferences = koinInject()
@@ -187,11 +188,12 @@ fun SurveyDashboardScreen(
         if (uri != null) {
             val fileName = resolveDisplayName(context, uri)
             if (!fileName.endsWith(".xlsx", ignoreCase = true)) {
-                Toast.makeText(
-                    context,
-                    "ไม่รองรับไฟล์นี้ กรุณาเลือกไฟล์ Excel (.xlsx) เท่านั้น",
-                    Toast.LENGTH_LONG
-                ).show()
+                val reason = if (fileName.endsWith(".xls", ignoreCase = true)) {
+                    "ไม่รองรับไฟล์ .xls รุ่นเก่า กรุณาบันทึกเป็นไฟล์ .xlsx ก่อนนำเข้า"
+                } else {
+                    "ไฟล์นี้ไม่ใช่ไฟล์ Excel (.xlsx) กรุณาเลือกไฟล์ใบรายงานสำรวจ (.xlsx)"
+                }
+                viewModel.showInvalidTemplateAlert(fileName, reason)
                 return@rememberLauncherForActivityResult
             }
             runCatching {
@@ -488,6 +490,22 @@ fun SurveyDashboardScreen(
             onDeleteEvent = { id ->
                 viewModel.onIntent(SurveyDashboardContract.Intent.DeleteEventLog(id))
             }
+        )
+    }
+
+    invalidTemplateAlert?.let { alert ->
+        InvalidTemplateFileDialog(
+            alert = alert,
+            onPickAnotherFile = {
+                viewModel.dismissInvalidTemplateAlert()
+                attachTemplateLauncher.launch(
+                    arrayOf(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "application/vnd.ms-excel"
+                    )
+                )
+            },
+            onDismiss = { viewModel.dismissInvalidTemplateAlert() }
         )
     }
 
